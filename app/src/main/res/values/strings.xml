@@ -1,0 +1,4 @@
+<resources>
+    <string name="app_name">Anchor</string>
+    <string name="accessibility_service_description">Anchor uses Accessibility only locally on your device to detect distracting apps and short-form video feeds (like Shorts or Reels) so it can pause or block them according to your rules. No data ever leaves your phone.</string>
+</resources>

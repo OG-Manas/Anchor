@@ -1,0 +1,920 @@
+package com.anchor.focus.ui.main
+
+import android.Manifest
+import android.content.res.Configuration
+import android.os.Build
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.AccessibilityNew
+import androidx.compose.material.icons.rounded.BatteryChargingFull
+import androidx.compose.material.icons.rounded.DarkMode
+import androidx.compose.material.icons.rounded.ExpandLess
+import androidx.compose.material.icons.rounded.ExpandMore
+import androidx.compose.material.icons.rounded.Home
+import androidx.compose.material.icons.rounded.LightMode
+import androidx.compose.material.icons.rounded.Notifications
+import androidx.compose.material.icons.rounded.QueryStats
+import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationBarItemDefaults
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.tooling.preview.Preview
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.LifecycleResumeEffect
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.navigation3.runtime.NavKey
+import com.anchor.focus.core.permissions.PermissionHealthChecker
+import com.anchor.focus.core.permissions.PermissionHealthState
+import com.anchor.focus.data.preferences.AnchorSettings
+import com.anchor.focus.data.usage.AppUsageSummary
+import com.anchor.focus.service.LiveMonitorState
+import com.anchor.focus.ui.theme.AnchorTheme
+
+private enum class AnchorTab(val label: String, val icon: ImageVector) {
+    TODAY("Today", Icons.Rounded.Home),
+    RULES("Rules", Icons.Rounded.Tune),
+    SYSTEM("System", Icons.Rounded.Settings)
+}
+
+@Composable
+fun MainScreen(
+    onItemClick: (NavKey) -> Unit = {},
+    viewModel: MainScreenViewModel = viewModel()
+) {
+    val context = LocalContext.current
+    val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    var selectedTab by rememberSaveable { mutableStateOf(AnchorTab.TODAY) }
+
+    val notificationLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) {
+        viewModel.refreshHealthAndUsage()
+    }
+
+    LifecycleResumeEffect(Unit) {
+        viewModel.refreshHealthAndUsage()
+        onPauseOrDispose { }
+    }
+
+    MainScreenContent(
+        uiState = uiState,
+        selectedTab = selectedTab,
+        onSelectTab = { selectedTab = it },
+        onToggleMaster = viewModel::toggleMasterProtection,
+        onSelectBudget = viewModel::setShortFormDailyLimit,
+        onToggleTimeBox = viewModel::toggleTimeBoxedPromptForApp,
+        onResetCircuit = viewModel::resetCircuitBreaker,
+        onToggleBePresent = viewModel::toggleBePresent,
+        onToggleNoScroll = viewModel::toggleNoScroll,
+        onToggleStrict = viewModel::toggleStrictMode,
+        onOpenPinSetup = viewModel::requestPinSetupOrUpdate,
+        onGrantUsage = { context.startActivity(PermissionHealthChecker.usageAccessIntent(context)) },
+        onGrantAccessibility = { context.startActivity(PermissionHealthChecker.accessibilitySettingsIntent()) },
+        onGrantBattery = { context.startActivity(PermissionHealthChecker.batteryOptimizationIntent(context)) },
+        onGrantNotifications = {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                notificationLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+            }
+        },
+        onSetDarkTheme = viewModel::setDarkTheme,
+        onToggleInspector = viewModel::toggleNodeInspector
+    )
+
+    if (uiState.showPinSetupDialog) {
+        PinSetupDialog(
+            onDismiss = viewModel::dismissPinSetupDialog,
+            onSave = viewModel::saveStrictPin
+        )
+    }
+
+    if (uiState.pendingProtectedAction != null) {
+        VerifyPinDialog(
+            errorMessage = uiState.pinVerifyError,
+            onDismiss = viewModel::dismissPinVerifyDialog,
+            onVerify = viewModel::confirmProtectedActionWithPin
+        )
+    }
+}
+
+@Composable
+private fun MainScreenContent(
+    uiState: DashboardUiState,
+    selectedTab: AnchorTab,
+    onSelectTab: (AnchorTab) -> Unit,
+    onToggleMaster: (Boolean) -> Unit,
+    onSelectBudget: (Int) -> Unit,
+    onToggleTimeBox: (AppUsageSummary, Boolean) -> Unit,
+    onResetCircuit: () -> Unit,
+    onToggleBePresent: (Boolean) -> Unit,
+    onToggleNoScroll: (Boolean) -> Unit,
+    onToggleStrict: (Boolean) -> Unit,
+    onOpenPinSetup: () -> Unit,
+    onGrantUsage: () -> Unit,
+    onGrantAccessibility: () -> Unit,
+    onGrantBattery: () -> Unit,
+    onGrantNotifications: () -> Unit,
+    onSetDarkTheme: (Boolean) -> Unit,
+    onToggleInspector: (Boolean) -> Unit
+) {
+    Scaffold(
+        containerColor = MaterialTheme.colorScheme.background,
+        bottomBar = {
+            Column {
+                HorizontalDivider(
+                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
+                )
+                NavigationBar(
+                    containerColor = MaterialTheme.colorScheme.surface,
+                    tonalElevation = 0.dp
+                ) {
+                    AnchorTab.entries.forEach { tab ->
+                        val selected = selectedTab == tab
+                        NavigationBarItem(
+                            selected = selected,
+                            onClick = { onSelectTab(tab) },
+                            icon = {
+                                Icon(
+                                    imageVector = tab.icon,
+                                    contentDescription = null
+                                )
+                            },
+                            label = { Text(tab.label) },
+                            colors = NavigationBarItemDefaults.colors(
+                                selectedIconColor = MaterialTheme.colorScheme.primary,
+                                selectedTextColor = MaterialTheme.colorScheme.primary,
+                                unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                indicatorColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)
+                            )
+                        )
+                    }
+                }
+            }
+        }
+    ) { innerPadding ->
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(innerPadding),
+            contentAlignment = Alignment.TopCenter
+        ) {
+            Crossfade(
+                targetState = selectedTab,
+                animationSpec = tween(durationMillis = 180),
+                modifier = Modifier
+                    .widthIn(max = 600.dp)
+                    .fillMaxSize(),
+                label = "tabCrossfade"
+            ) { tab ->
+                when (tab) {
+                    AnchorTab.TODAY -> TodayTab(
+                        uiState = uiState,
+                        onToggleMaster = onToggleMaster,
+                        onSelectBudget = onSelectBudget,
+                        onResetCircuit = onResetCircuit,
+                        onOpenRulesTab = { onSelectTab(AnchorTab.RULES) },
+                        onOpenSystemTab = { onSelectTab(AnchorTab.SYSTEM) }
+                    )
+
+                    AnchorTab.RULES -> RulesTab(
+                        uiState = uiState,
+                        onToggleBePresent = onToggleBePresent,
+                        onToggleNoScroll = onToggleNoScroll,
+                        onToggleStrict = onToggleStrict,
+                        onOpenPinSetup = onOpenPinSetup,
+                        onToggleTimeBox = onToggleTimeBox,
+                        onOpenSystemTab = { onSelectTab(AnchorTab.SYSTEM) }
+                    )
+
+                    AnchorTab.SYSTEM -> SystemTab(
+                        uiState = uiState,
+                        onGrantUsage = onGrantUsage,
+                        onGrantAccessibility = onGrantAccessibility,
+                        onGrantBattery = onGrantBattery,
+                        onGrantNotifications = onGrantNotifications,
+                        onSetDarkTheme = onSetDarkTheme,
+                        onToggleInspector = onToggleInspector
+                    )
+                }
+            }
+        }
+    }
+}
+
+// ==========================================
+// TAB 1: TODAY
+// ==========================================
+
+@Composable
+private fun TodayTab(
+    uiState: DashboardUiState,
+    onToggleMaster: (Boolean) -> Unit,
+    onSelectBudget: (Int) -> Unit,
+    onResetCircuit: () -> Unit,
+    onOpenRulesTab: () -> Unit,
+    onOpenSystemTab: () -> Unit
+) {
+    val guardActive = uiState.settings.masterProtectionEnabled && uiState.monitorState.foregroundServiceRunning
+
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(horizontal = 20.dp, vertical = 20.dp),
+        verticalArrangement = Arrangement.spacedBy(24.dp)
+    ) {
+        item(key = "today_header") {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(
+                        text = "Anchor",
+                        style = MaterialTheme.typography.headlineMedium,
+                        color = MaterialTheme.colorScheme.onBackground
+                    )
+                    Text(
+                        text = if (guardActive) "Mindful shield enabled" else "Tap pill to resume shield",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+
+                GuardStatusPill(
+                    active = guardActive,
+                    onToggle = { onToggleMaster(!guardActive) }
+                )
+            }
+        }
+
+        if (uiState.circuitBreakerTripped) {
+            item(key = "circuit_breaker_banner") {
+                WarningBanner(
+                    title = "Protection paused",
+                    subtitle = "Safety breaker triggered after rapid crashes",
+                    actionLabel = "Resume",
+                    onAction = onResetCircuit
+                )
+            }
+        }
+
+        if (!uiState.permissions.allCoreGranted) {
+            item(key = "setup_banner") {
+                WarningBanner(
+                    title = "Finish setup (${uiState.permissions.coreReadyCount}/3)",
+                    subtitle = "Grant remaining permissions to enable blocking",
+                    actionLabel = "Setup",
+                    onAction = onOpenSystemTab
+                )
+            }
+        }
+
+        item(key = "hero_budget") {
+            HeroBudgetModule(
+                limitMins = uiState.settings.shortFormDailyLimitMinutes,
+                usedSecs = uiState.settings.shortFormUsedSecondsToday,
+                exhausted = uiState.settings.isShortFormBudgetExhausted,
+                onSelectBudget = onSelectBudget
+            )
+        }
+
+        item(key = "most_used_today") {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "Most Used Today",
+                        style = MaterialTheme.typography.titleLarge,
+                        color = MaterialTheme.colorScheme.onBackground
+                    )
+                    if (uiState.permissions.usageAccessGranted && uiState.topApps.isNotEmpty()) {
+                        TextButton(
+                            onClick = onOpenRulesTab,
+                            modifier = Modifier.heightIn(min = 48.dp)
+                        ) {
+                            Text("Manage", color = MaterialTheme.colorScheme.primary)
+                        }
+                    }
+                }
+
+                if (!uiState.permissions.usageAccessGranted) {
+                    AnchorCard {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 18.dp, vertical = 14.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "Enable Usage Access to view screen time",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.weight(1f)
+                            )
+                            TextButton(
+                                onClick = onOpenSystemTab,
+                                modifier = Modifier.heightIn(min = 48.dp)
+                            ) {
+                                Text("Enable", color = MaterialTheme.colorScheme.primary)
+                            }
+                        }
+                    }
+                } else if (uiState.topApps.isEmpty()) {
+                    AnchorCard {
+                        Text(
+                            text = "No app activity recorded yet today.",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(18.dp)
+                        )
+                    }
+                } else {
+                    val topFour = uiState.topApps.take(4)
+                    val maxMinutes = topFour.maxOfOrNull { it.foregroundMinutes } ?: 1
+                    AnchorCard {
+                        Column(modifier = Modifier.padding(vertical = 4.dp)) {
+                            topFour.forEachIndexed { index, app ->
+                                val hasPrompt = (uiState.appRulesByPackage[app.packageName]?.breathingDelaySeconds ?: 0) > 0
+                                AppUsageInsightRow(
+                                    app = app,
+                                    maxMinutes = maxMinutes,
+                                    promptEnabled = hasPrompt
+                                )
+                                if (index < topFour.lastIndex) {
+                                    HorizontalDivider(
+                                        modifier = Modifier.padding(horizontal = 18.dp),
+                                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// ==========================================
+// TAB 2: RULES
+// ==========================================
+
+@Composable
+private fun RulesTab(
+    uiState: DashboardUiState,
+    onToggleBePresent: (Boolean) -> Unit,
+    onToggleNoScroll: (Boolean) -> Unit,
+    onToggleStrict: (Boolean) -> Unit,
+    onOpenPinSetup: () -> Unit,
+    onToggleTimeBox: (AppUsageSummary, Boolean) -> Unit,
+    onOpenSystemTab: () -> Unit
+) {
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(horizontal = 20.dp, vertical = 20.dp),
+        verticalArrangement = Arrangement.spacedBy(24.dp)
+    ) {
+        item(key = "rules_header") {
+            Text(
+                text = "Focus Rules",
+                style = MaterialTheme.typography.headlineMedium,
+                color = MaterialTheme.colorScheme.onBackground
+            )
+        }
+
+        item(key = "core_rules") {
+            AnchorCard {
+                Column(modifier = Modifier.padding(vertical = 4.dp)) {
+                    RuleToggleRow(
+                        title = "Time-Boxed Prompts",
+                        subtitle = "Ask 2m, 5m, or 10m before opening",
+                        checked = uiState.settings.bePresentEnabled,
+                        onCheckedChange = onToggleBePresent
+                    )
+                    HorizontalDivider(
+                        modifier = Modifier.padding(horizontal = 18.dp),
+                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
+                    )
+                    RuleToggleRow(
+                        title = "Short-Form Blocker",
+                        subtitle = "Block Reels, Shorts & TikTok feeds",
+                        checked = uiState.settings.noScrollEnabled,
+                        onCheckedChange = onToggleNoScroll
+                    )
+                }
+            }
+        }
+
+        item(key = "strict_mode") {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text(
+                    text = "Strict Mode",
+                    style = MaterialTheme.typography.titleLarge,
+                    color = MaterialTheme.colorScheme.onBackground
+                )
+
+                AnchorCard {
+                    Column(modifier = Modifier.padding(bottom = 16.dp)) {
+                        RuleToggleRow(
+                            title = "PIN Lock",
+                            subtitle = if (uiState.settings.hasPinConfigured) {
+                                "Require PIN to disable protection"
+                            } else {
+                                "Set a PIN first to enable"
+                            },
+                            checked = uiState.settings.strictModeEnabled,
+                            enabled = uiState.settings.hasPinConfigured,
+                            onCheckedChange = onToggleStrict
+                        )
+
+                        if (uiState.pinFeedback != null) {
+                            Text(
+                                text = uiState.pinFeedback,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.padding(horizontal = 18.dp, vertical = 4.dp)
+                            )
+                        }
+
+                        Button(
+                            onClick = onOpenPinSetup,
+                            shape = MaterialTheme.shapes.medium,
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = MaterialTheme.colorScheme.surfaceVariant,
+                                contentColor = MaterialTheme.colorScheme.onSurface
+                            ),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 18.dp)
+                                .padding(top = 6.dp)
+                                .heightIn(min = 48.dp)
+                        ) {
+                            Text(if (uiState.settings.hasPinConfigured) "Change PIN" else "Set PIN")
+                        }
+                    }
+                }
+            }
+        }
+
+        item(key = "app_timebox_list") {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text(
+                    text = "App Time-Box List",
+                    style = MaterialTheme.typography.titleLarge,
+                    color = MaterialTheme.colorScheme.onBackground
+                )
+
+                if (!uiState.permissions.usageAccessGranted) {
+                    AnchorCard {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 18.dp, vertical = 14.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "Grant Usage Access to pick apps",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.weight(1f)
+                            )
+                            TextButton(
+                                onClick = onOpenSystemTab,
+                                modifier = Modifier.heightIn(min = 48.dp)
+                            ) {
+                                Text("Setup", color = MaterialTheme.colorScheme.primary)
+                            }
+                        }
+                    }
+                } else if (uiState.topApps.isEmpty()) {
+                    AnchorCard {
+                        Text(
+                            text = "No app activity recorded yet today.",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(18.dp)
+                        )
+                    }
+                } else {
+                    AnchorCard {
+                        Column(modifier = Modifier.padding(vertical = 4.dp)) {
+                            uiState.topApps.forEachIndexed { index, app ->
+                                val hasPrompt = (uiState.appRulesByPackage[app.packageName]?.breathingDelaySeconds ?: 0) > 0
+                                AppUsageRow(
+                                    app = app,
+                                    promptEnabled = hasPrompt,
+                                    onTogglePrompt = { checked -> onToggleTimeBox(app, checked) }
+                                )
+                                if (index < uiState.topApps.lastIndex) {
+                                    HorizontalDivider(
+                                        modifier = Modifier.padding(horizontal = 18.dp),
+                                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// ==========================================
+// TAB 3: SYSTEM
+// ==========================================
+
+@Composable
+private fun SystemTab(
+    uiState: DashboardUiState,
+    onGrantUsage: () -> Unit,
+    onGrantAccessibility: () -> Unit,
+    onGrantBattery: () -> Unit,
+    onGrantNotifications: () -> Unit,
+    onSetDarkTheme: (Boolean) -> Unit,
+    onToggleInspector: (Boolean) -> Unit
+) {
+    var advancedExpanded by rememberSaveable { mutableStateOf(false) }
+
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(horizontal = 20.dp, vertical = 20.dp),
+        verticalArrangement = Arrangement.spacedBy(24.dp)
+    ) {
+        item(key = "system_header") {
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(
+                    text = "System",
+                    style = MaterialTheme.typography.headlineMedium,
+                    color = MaterialTheme.colorScheme.onBackground
+                )
+                Text(
+                    text = "100% offline • ${uiState.permissions.coreReadyCount}/3 permissions ready",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
+
+        item(key = "permissions_card") {
+            val showNotifications =
+                Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !uiState.permissions.notificationGranted
+
+            AnchorCard {
+                Column(modifier = Modifier.padding(vertical = 4.dp)) {
+                    PermissionRow(
+                        icon = Icons.Rounded.QueryStats,
+                        title = "Usage Access",
+                        description = "Tracks daily app time",
+                        granted = uiState.permissions.usageAccessGranted,
+                        onClick = onGrantUsage
+                    )
+                    HorizontalDivider(
+                        modifier = Modifier.padding(horizontal = 18.dp),
+                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
+                    )
+                    PermissionRow(
+                        icon = Icons.Rounded.AccessibilityNew,
+                        title = "Accessibility Service",
+                        description = "Detects Reels & Shorts",
+                        granted = uiState.permissions.accessibilityEnabled,
+                        onClick = onGrantAccessibility
+                    )
+                    HorizontalDivider(
+                        modifier = Modifier.padding(horizontal = 18.dp),
+                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
+                    )
+                    PermissionRow(
+                        icon = Icons.Rounded.BatteryChargingFull,
+                        title = "Battery Exemption",
+                        description = "Keeps guard active",
+                        granted = uiState.permissions.batteryOptimizationIgnored,
+                        onClick = onGrantBattery
+                    )
+                    if (showNotifications) {
+                        HorizontalDivider(
+                            modifier = Modifier.padding(horizontal = 18.dp),
+                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
+                        )
+                        PermissionRow(
+                            icon = Icons.Rounded.Notifications,
+                            title = "Notifications",
+                            description = "Shows active guard status",
+                            granted = false,
+                            onClick = onGrantNotifications
+                        )
+                    }
+                }
+            }
+        }
+
+        item(key = "appearance_card") {
+            val isDark = uiState.settings.darkTheme
+            AnchorCard {
+                Column(
+                    modifier = Modifier.padding(18.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(
+                            text = "Appearance",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Text(
+                            text = if (isDark) "Obsidian dark mode" else "Calm paper light mode",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        listOf(
+                            true to Pair("Dark", Icons.Rounded.DarkMode),
+                            false to Pair("Light", Icons.Rounded.LightMode)
+                        ).forEach { (darkOption, labelAndIcon) ->
+                            val (label, icon) = labelAndIcon
+                            val selected = isDark == darkOption
+                            Surface(
+                                onClick = { onSetDarkTheme(darkOption) },
+                                shape = MaterialTheme.shapes.medium,
+                                color = if (selected) {
+                                    MaterialTheme.colorScheme.primary.copy(alpha = 0.16f)
+                                } else {
+                                    MaterialTheme.colorScheme.surfaceVariant
+                                },
+                                border = androidx.compose.foundation.BorderStroke(
+                                    1.dp,
+                                    if (selected) {
+                                        MaterialTheme.colorScheme.primary.copy(alpha = 0.6f)
+                                    } else {
+                                        MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
+                                    }
+                                ),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .heightIn(min = 48.dp)
+                                    .semantics {
+                                        stateDescription = if (selected) "Selected" else "Not selected"
+                                    }
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                    horizontalArrangement = Arrangement.Center,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Icon(
+                                        imageVector = icon,
+                                        contentDescription = null,
+                                        tint = if (selected) {
+                                            MaterialTheme.colorScheme.primary
+                                        } else {
+                                            MaterialTheme.colorScheme.onSurfaceVariant
+                                        },
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Text(
+                                        text = label,
+                                        style = MaterialTheme.typography.labelLarge,
+                                        color = if (selected) {
+                                            MaterialTheme.colorScheme.primary
+                                        } else {
+                                            MaterialTheme.colorScheme.onSurfaceVariant
+                                        },
+                                        modifier = Modifier.padding(start = 8.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        item(key = "advanced_diagnostics") {
+            AnchorCard {
+                Column {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 56.dp)
+                            .clickable(
+                                role = Role.Button,
+                                onClickLabel = if (advancedExpanded) "Collapse diagnostics" else "Expand diagnostics"
+                            ) { advancedExpanded = !advancedExpanded }
+                            .semantics(mergeDescendants = true) {
+                                stateDescription = if (advancedExpanded) "Expanded" else "Collapsed"
+                            }
+                            .padding(18.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(
+                                text = "Advanced Diagnostics",
+                                style = MaterialTheme.typography.titleMedium,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Text(
+                                text = "Service state & Node Inspector",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Icon(
+                            imageVector = if (advancedExpanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+
+                    AnimatedVisibility(visible = advancedExpanded) {
+                        Column(modifier = Modifier.padding(bottom = 14.dp)) {
+                            HorizontalDivider(
+                                modifier = Modifier.padding(horizontal = 18.dp),
+                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
+                            )
+                            Column(
+                                modifier = Modifier.padding(horizontal = 18.dp, vertical = 14.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Text(
+                                    text = "Accessibility: ${if (uiState.monitorState.accessibilityConnected) "Connected" else "Waiting"} • Events: ${uiState.monitorState.eventsProcessedCount}",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                Text(
+                                    text = "Foreground: ${uiState.monitorState.currentForegroundPackage ?: "—"}",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                                if (uiState.monitorState.lastBlockedEvent != null) {
+                                    Text(
+                                        text = "Last block: ${uiState.monitorState.lastBlockedEvent}",
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = MaterialTheme.colorScheme.secondary
+                                    )
+                                }
+                            }
+
+                            RuleToggleRow(
+                                title = "Node Inspector",
+                                subtitle = "Capture active Reels/Shorts view IDs",
+                                checked = uiState.settings.nodeInspectorEnabled,
+                                onCheckedChange = onToggleInspector
+                            )
+
+                            if (uiState.settings.nodeInspectorEnabled && uiState.monitorState.inspectedViewIds.isNotEmpty()) {
+                                Surface(
+                                    color = MaterialTheme.colorScheme.surfaceVariant,
+                                    shape = MaterialTheme.shapes.medium,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 18.dp)
+                                        .padding(top = 6.dp)
+                                ) {
+                                    Text(
+                                        text = uiState.monitorState.inspectedViewIds.joinToString(", "),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.secondary,
+                                        modifier = Modifier.padding(12.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// ==========================================
+// PREVIEWS (Dark & Light)
+// ==========================================
+
+private fun previewUiState(): DashboardUiState = DashboardUiState(
+    settings = AnchorSettings(
+        masterProtectionEnabled = true,
+        shortFormDailyLimitMinutes = 10,
+        shortFormUsedSecondsToday = 225,
+        bePresentEnabled = true,
+        noScrollEnabled = true
+    ),
+    permissions = PermissionHealthState(
+        usageAccessGranted = true,
+        accessibilityEnabled = true,
+        batteryOptimizationIgnored = true,
+        notificationGranted = true
+    ),
+    monitorState = LiveMonitorState(
+        foregroundServiceRunning = true,
+        accessibilityConnected = true
+    ),
+    topApps = listOf(
+        AppUsageSummary(packageName = "com.instagram.android", appName = "Instagram", foregroundMinutes = 42, foregroundMillis = 42 * 60_000L),
+        AppUsageSummary(packageName = "com.google.android.youtube", appName = "YouTube", foregroundMinutes = 68, foregroundMillis = 68 * 60_000L)
+    )
+)
+
+@Preview(name = "Today - Dark", uiMode = Configuration.UI_MODE_NIGHT_YES, showBackground = true)
+@Composable
+private fun MainScreenDarkPreview() {
+    AnchorTheme(darkTheme = true) {
+        MainScreenContent(
+            uiState = previewUiState(),
+            selectedTab = AnchorTab.TODAY,
+            onSelectTab = {},
+            onToggleMaster = {},
+            onSelectBudget = {},
+            onToggleTimeBox = { _, _ -> },
+            onResetCircuit = {},
+            onToggleBePresent = {},
+            onToggleNoScroll = {},
+            onToggleStrict = {},
+            onOpenPinSetup = {},
+            onGrantUsage = {},
+            onGrantAccessibility = {},
+            onGrantBattery = {},
+            onGrantNotifications = {},
+            onSetDarkTheme = {},
+            onToggleInspector = {}
+        )
+    }
+}
+
+@Preview(name = "Today - Light", uiMode = Configuration.UI_MODE_NIGHT_NO, showBackground = true)
+@Composable
+private fun MainScreenLightPreview() {
+    AnchorTheme(darkTheme = false) {
+        MainScreenContent(
+            uiState = previewUiState(),
+            selectedTab = AnchorTab.TODAY,
+            onSelectTab = {},
+            onToggleMaster = {},
+            onSelectBudget = {},
+            onToggleTimeBox = { _, _ -> },
+            onResetCircuit = {},
+            onToggleBePresent = {},
+            onToggleNoScroll = {},
+            onToggleStrict = {},
+            onOpenPinSetup = {},
+            onGrantUsage = {},
+            onGrantAccessibility = {},
+            onGrantBattery = {},
+            onGrantNotifications = {},
+            onSetDarkTheme = {},
+            onToggleInspector = {}
+        )
+    }
+}

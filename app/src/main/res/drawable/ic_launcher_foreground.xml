@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+
+    <!-- Bold black padlock-"A" silhouette with shackle & keyhole cutouts (evenOdd) -->
+    <path
+        android:fillColor="#121212"
+        android:fillType="evenOdd"
+        android:pathData="M44,43 L44,34 A10,10 0 0,1 64,34 L64,43 L67,43 L78,81 L63,81 L61,73 L47,73 L45,81 L30,81 L41,43 Z M48.5,43 L59.5,43 L59.5,34 A5.5,5.5 0 0,0 48.5,34 Z M54,49.8 A4.2,4.2 0 1,1 52.1,57.7 L51,67 L57,67 L55.9,57.7 A4.2,4.2 0 0,1 54,49.8 Z" />
+</vector>

@@ -1,0 +1,75 @@
+{
+  "version": 1,
+  "shortFormApps": [
+    {
+      "packageName": "com.instagram.android",
+      "label": "Instagram Reels",
+      "matchWholeApp": false,
+      "viewIdContains": [
+        "clips_viewer_view_pager",
+        "clips_video_container",
+        "clips_ugc_attribution",
+        "reel_viewer_root",
+        "clips_player"
+      ],
+      "contentDescContains": [
+        "Reel by"
+      ]
+    },
+    {
+      "packageName": "com.google.android.youtube",
+      "label": "YouTube Shorts",
+      "matchWholeApp": false,
+      "viewIdContains": [
+        "reel_watch_player",
+        "reel_recycler",
+        "shorts_player_view",
+        "reel_player_page_container"
+      ],
+      "contentDescContains": []
+    },
+    {
+      "packageName": "com.zhiliaoapp.musically",
+      "label": "TikTok",
+      "matchWholeApp": true,
+      "viewIdContains": [],
+      "contentDescContains": []
+    },
+    {
+      "packageName": "com.ss.android.ugc.trill",
+      "label": "TikTok",
+      "matchWholeApp": true,
+      "viewIdContains": [],
+      "contentDescContains": []
+    },
+    {
+      "packageName": "com.facebook.katana",
+      "label": "Facebook Reels",
+      "matchWholeApp": false,
+      "viewIdContains": [
+        "reels_viewer",
+        "fb_shorts"
+      ],
+      "contentDescContains": []
+    },
+    {
+      "packageName": "com.snapchat.android",
+      "label": "Snapchat Spotlight",
+      "matchWholeApp": false,
+      "viewIdContains": [
+        "spotlight_container",
+        "spotlight_view"
+      ],
+      "contentDescContains": []
+    }
+  ],
+  "settingsGuard": {
+    "packageName": "com.android.settings",
+    "protectedKeywords": [
+      "Anchor",
+      "Accessibility",
+      "App info",
+      "Force stop"
+    ]
+  }
+}
