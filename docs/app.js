@@ -35,7 +35,7 @@
     const MAX_Y = 12; // subtle side-to-side clamp (degrees)
     const MAX_X = 6;  // subtle vertical clamp (degrees)
     const REST_Y = -8;
-    const REST_X = 2.5;
+    const REST_X = 4;
 
     const applyTilt = (ry, rx, gx, gy) => {
       const clampedY = Math.max(-MAX_Y, Math.min(MAX_Y, ry));

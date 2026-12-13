@@ -285,93 +285,121 @@ summary:focus-visible {
 
 .phone-3d-stage {
   width: 100%;
-  max-width: 312px;
-  perspective: 1200px;
-  padding: 12px 16px;
+  max-width: 316px;
+  perspective: 1100px;
+  padding: 14px 18px;
 }
 
 .phone-3d-rig {
   position: relative;
   width: 100%;
   transform-style: preserve-3d;
-  transform: rotateY(-8deg) rotateX(2.5deg);
-  transition: transform 0.35s cubic-bezier(0.22, 1, 0.36, 1);
+  transform: rotateY(-8deg) rotateX(4deg);
+  transition: transform 0.32s cubic-bezier(0.22, 1, 0.36, 1);
   will-change: transform;
 }
 
-/* Brushed Titanium 3D Side Rails */
-.phone-side {
+/* Polished Titanium 3D Side & Top Rails */
+.phone-side-top {
   position: absolute;
-  top: 44px;
-  bottom: 44px;
-  width: 18px;
+  top: -7px;
+  left: 40px;
+  right: 40px;
+  height: 16px;
   background: linear-gradient(
     90deg,
-    #4c5159 0%,
-    #9fa5af 25%,
-    #d2d6dc 50%,
-    #7f858f 78%,
-    #3d4249 100%
+    #68707d 0%,
+    #eef2f6 22%,
+    #b6beca 50%,
+    #f5f7fa 78%,
+    #6b7380 100%
   );
-  border-radius: 4px;
-  box-shadow: inset 0 0 4px rgba(0, 0, 0, 0.55);
+  border-radius: 5px;
+  transform: rotateX(90deg) translateZ(2px);
+  box-shadow: inset 0 1px 2px rgba(255, 255, 255, 0.75);
+  pointer-events: none;
+}
+
+.phone-side {
+  position: absolute;
+  top: 40px;
+  bottom: 40px;
+  width: 16px;
+  background: linear-gradient(
+    180deg,
+    #9aa2ae 0%,
+    #f2f5f8 18%,
+    #aeb6c2 46%,
+    #f6f8fa 74%,
+    #6e7683 100%
+  );
+  border-radius: 5px;
+  box-shadow: inset 0 0 3px rgba(255, 255, 255, 0.65);
   pointer-events: none;
 }
 
 .phone-side-left {
-  left: -8px;
+  left: -7px;
   transform: rotateY(-90deg) translateZ(2px);
 }
 
 .phone-side-right {
-  right: -8px;
+  right: -7px;
   transform: rotateY(90deg) translateZ(2px);
 }
 
 .hw-btn {
   position: absolute;
-  left: 5px;
+  left: 4px;
   width: 8px;
   border-radius: 3px;
-  background: linear-gradient(180deg, #d7dbe0, #7c828c 55%, #484d55);
-  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.6);
+  background: linear-gradient(180deg, #f5f7fa, #98a0ac 55%, #555c68);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.5);
 }
 
-.hw-action { top: 44px; height: 22px; }
-.hw-vol-up { top: 82px; height: 42px; }
-.hw-vol-down { top: 134px; height: 42px; }
-.hw-power { top: 110px; height: 64px; }
+.hw-action { top: 36px; height: 20px; }
+.hw-vol-up { top: 72px; height: 38px; }
+.hw-vol-down { top: 120px; height: 38px; }
+.hw-power { top: 96px; height: 58px; }
 
 .phone-frame {
   position: relative;
   width: 100%;
-  padding: 11px;
-  border-radius: 48px;
-  /* Natural Titanium Metallic Bezel */
-  background: linear-gradient(
-    145deg,
-    #b7bcc4 0%,
-    #6e747e 18%,
-    #3a3e45 48%,
-    #7e848e 82%,
-    #c6cbd2 100%
-  );
+  padding: 10px;
+  border-radius: 44px;
+  /* Polished Shining Titanium Bezel with reactive specular sheen */
+  background:
+    radial-gradient(
+      circle at var(--glare-x, 28%) var(--glare-y, 18%),
+      rgba(255, 255, 255, 0.65) 0%,
+      rgba(255, 255, 255, 0.12) 28%,
+      transparent 55%
+    ),
+    linear-gradient(
+      135deg,
+      #eef1f5 0%,
+      #8b93a0 18%,
+      #454b54 44%,
+      #b7c0cc 72%,
+      #f3f6f9 88%,
+      #6a727f 100%
+    );
   box-shadow:
-    inset 0 0 0 1.5px rgba(255, 255, 255, 0.28),
-    inset 0 0 0 3px #14171c,
-    var(--shadow);
+    inset 0 0 0 1.5px rgba(255, 255, 255, 0.55),
+    inset 0 0 0 3px #12151a,
+    0 24px 54px rgba(0, 0, 0, 0.5);
   transform-style: preserve-3d;
 }
 
 .phone-glass-glare {
   position: absolute;
   inset: 4px;
-  border-radius: 44px;
+  border-radius: 40px;
   pointer-events: none;
   background: radial-gradient(
     circle at var(--glare-x, 30%) var(--glare-y, 20%),
-    rgba(255, 255, 255, 0.14) 0%,
-    rgba(255, 255, 255, 0.03) 38%,
+    rgba(255, 255, 255, 0.18) 0%,
+    rgba(255, 255, 255, 0.04) 38%,
     transparent 68%
   );
   z-index: 3;
@@ -380,12 +408,12 @@ summary:focus-visible {
 .phone-screen {
   position: relative;
   background: var(--bg);
-  border-radius: 38px;
-  padding: 14px 15px 10px;
-  border: 3px solid #090b0f;
+  border-radius: 35px;
+  padding: 12px 14px 8px;
+  border: 2.5px solid #090b0f;
   overflow: hidden;
   z-index: 2;
-  min-height: 590px;
+  min-height: 515px;
   display: flex;
   flex-direction: column;
 }
