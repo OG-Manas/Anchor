@@ -94,52 +94,81 @@
           </p>
         </div>
 
-        <!-- Interactive App Preview -->
-        <div class="hero-preview" aria-label="Interactive Anchor app preview">
-          <div class="phone-frame">
-            <div class="phone-screen">
-              <div class="app-topbar">
-                <div>
-                  <div class="app-title">Anchor</div>
-                  <div class="app-sub">Mindful shield enabled</div>
-                </div>
-                <span class="guard-pill">
-                  <span class="guard-dot" aria-hidden="true"></span>
-                  Guard Active
-                </span>
+        <!-- Interactive 3D iPhone Preview -->
+        <div class="hero-preview" aria-label="Interactive 3D Anchor app preview">
+          <div id="phone-3d-stage" class="phone-3d-stage">
+            <div id="phone-3d-rig" class="phone-3d-rig">
+              <!-- Titanium 3D side rails (visible on slight tilt) -->
+              <div class="phone-side phone-side-left" aria-hidden="true">
+                <span class="hw-btn hw-action"></span>
+                <span class="hw-btn hw-vol-up"></span>
+                <span class="hw-btn hw-vol-down"></span>
+              </div>
+              <div class="phone-side phone-side-right" aria-hidden="true">
+                <span class="hw-btn hw-power"></span>
               </div>
 
-              <div class="app-card">
-                <div class="card-kicker">SHORTS &amp; REELS BUDGET</div>
-                <div id="preview-hero-time" class="card-hero-num">6m 15s left</div>
-                <div id="preview-sub-time" class="card-sub">3m 45s of 10m used today</div>
-                <div class="progress-track" aria-hidden="true">
-                  <div id="preview-progress-bar" class="progress-fill" style="width: 37.5%;"></div>
-                </div>
-                <div class="budget-chips" role="group" aria-label="Preview daily budget">
-                  <button type="button" class="chip" data-mins="0">0m</button>
-                  <button type="button" class="chip" data-mins="5">5m</button>
-                  <button type="button" class="chip is-selected" data-mins="10">10m</button>
-                  <button type="button" class="chip" data-mins="15">15m</button>
-                </div>
-              </div>
+              <div class="phone-frame">
+                <div class="phone-glass-glare" aria-hidden="true"></div>
+                <div class="phone-screen">
+                  <!-- iPhone Status Bar & Dynamic Island -->
+                  <div class="iphone-statusbar" aria-hidden="true">
+                    <span class="sb-time">9:41</span>
+                    <div class="dynamic-island">
+                      <span class="di-camera"></span>
+                    </div>
+                    <div class="sb-icons">
+                      <span class="sb-signal"></span>
+                      <span class="sb-battery"></span>
+                    </div>
+                  </div>
 
-              <div class="app-section-title">Most Used Today</div>
-              <div class="app-card usage-card">
-                <div class="usage-row">
-                  <div class="usage-row-top">
-                    <span>Instagram <span class="prompt-tag">Prompted</span></span>
-                    <span class="mono">42m</span>
+                  <div class="app-topbar">
+                    <div>
+                      <div class="app-title">Anchor</div>
+                      <div class="app-sub">Mindful shield enabled</div>
+                    </div>
+                    <span class="guard-pill">
+                      <span class="guard-dot" aria-hidden="true"></span>
+                      Guard Active
+                    </span>
                   </div>
-                  <div class="mini-track"><div class="mini-fill" style="width: 62%;"></div></div>
-                </div>
-                <div class="usage-divider"></div>
-                <div class="usage-row">
-                  <div class="usage-row-top">
-                    <span>YouTube</span>
-                    <span class="mono">68m</span>
+
+                  <div class="app-card">
+                    <div class="card-kicker">SHORTS &amp; REELS BUDGET</div>
+                    <div id="preview-hero-time" class="card-hero-num">6m 15s left</div>
+                    <div id="preview-sub-time" class="card-sub">3m 45s of 10m used today</div>
+                    <div class="progress-track" aria-hidden="true">
+                      <div id="preview-progress-bar" class="progress-fill" style="width: 37.5%;"></div>
+                    </div>
+                    <div class="budget-chips" role="group" aria-label="Preview daily budget">
+                      <button type="button" class="chip" data-mins="0">0m</button>
+                      <button type="button" class="chip" data-mins="5">5m</button>
+                      <button type="button" class="chip is-selected" data-mins="10">10m</button>
+                      <button type="button" class="chip" data-mins="15">15m</button>
+                    </div>
                   </div>
-                  <div class="mini-track"><div class="mini-fill is-warn" style="width: 100%;"></div></div>
+
+                  <div class="app-section-title">Most Used Today</div>
+                  <div class="app-card usage-card">
+                    <div class="usage-row">
+                      <div class="usage-row-top">
+                        <span>Instagram <span class="prompt-tag">Prompted</span></span>
+                        <span class="mono">42m</span>
+                      </div>
+                      <div class="mini-track"><div class="mini-fill" style="width: 62%;"></div></div>
+                    </div>
+                    <div class="usage-divider"></div>
+                    <div class="usage-row">
+                      <div class="usage-row-top">
+                        <span>YouTube</span>
+                        <span class="mono">68m</span>
+                      </div>
+                      <div class="mini-track"><div class="mini-fill is-warn" style="width: 100%;"></div></div>
+                    </div>
+                  </div>
+
+                  <div class="home-indicator" aria-hidden="true"></div>
                 </div>
               </div>
             </div>

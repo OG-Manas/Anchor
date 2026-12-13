@@ -26,6 +26,37 @@
     });
   }
 
+  // 3D iPhone subtle clamped tilt (never flips to back, shows titanium side rail)
+  const stage = document.getElementById("phone-3d-stage");
+  const rig = document.getElementById("phone-3d-rig");
+  const reducedMotion = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+  if (stage && rig && !reducedMotion) {
+    const MAX_Y = 12; // subtle side-to-side clamp (degrees)
+    const MAX_X = 6;  // subtle vertical clamp (degrees)
+    const REST_Y = -8;
+    const REST_X = 2.5;
+
+    const applyTilt = (ry, rx, gx, gy) => {
+      const clampedY = Math.max(-MAX_Y, Math.min(MAX_Y, ry));
+      const clampedX = Math.max(-MAX_X, Math.min(MAX_X, rx));
+      rig.style.transform = `rotateY(${clampedY.toFixed(2)}deg) rotateX(${clampedX.toFixed(2)}deg)`;
+      rig.style.setProperty("--glare-x", `${gx.toFixed(1)}%`);
+      rig.style.setProperty("--glare-y", `${gy.toFixed(1)}%`);
+    };
+
+    stage.addEventListener("pointermove", (e) => {
+      const rect = stage.getBoundingClientRect();
+      const nx = ((e.clientX - rect.left) / rect.width - 0.5) * 2;  // -1..1
+      const ny = ((e.clientY - rect.top) / rect.height - 0.5) * 2;  // -1..1
+      applyTilt(nx * MAX_Y, -ny * MAX_X, 50 + nx * 30, 50 + ny * 30);
+    });
+
+    stage.addEventListener("pointerleave", () => {
+      applyTilt(REST_Y, REST_X, 30, 20);
+    });
+  }
+
   // Interactive preview budget chips
   const chips = document.querySelectorAll(".budget-chips .chip");
   const heroTime = document.getElementById("preview-hero-time");
