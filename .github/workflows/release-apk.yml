@@ -31,7 +31,7 @@ jobs:
         uses: gradle/actions/setup-gradle@v4
 
       - name: Run unit tests
-        run: ./gradlew testDebugUnitTest
+        run: chmod +x gradlew && ./gradlew testDebugUnitTest
 
       - name: Build installable APK
         run: ./gradlew assembleDebug
