@@ -12,7 +12,6 @@ import com.anchor.focus.data.local.AppRuleEntity
 import com.anchor.focus.data.local.InterventionLogEntity
 import com.anchor.focus.data.preferences.AnchorSettings
 import com.anchor.focus.data.reclaim.ReclaimCalculator
-import java.time.LocalDate
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -22,17 +21,15 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import java.time.LocalDate
 import java.util.concurrent.ConcurrentHashMap
 
 /**
  * Core lag-free AccessibilityService for Anchor:
  * - Watchlist-only node inspection (zero Binder IPC overhead on normal apps)
- * - Separate debouncers for window-state changes vs content changes
- * - Option C Short-Form Engine: batches writes to DataStore, pauses when screen is off,
- *   and triggers GLOBAL_ACTION_BACK (500ms cooldown) when budget is exhausted
- * - BePresent Engine: Time-boxed unlocks [2m / 5m / 10m] that re-trigger immediately on expiry
- * - Surgical Settings Guard: protects Anchor/Accessibility/Force stop in Strict Mode
- * - SafetyGuard: 30s boot grace + crash-loop circuit breaker
+ * - NoScroll 3-stage progressive boundary without infinite back-button loops
+ * - BePresent progressive doorway prompts based on today's opens & usage
+ * - Active Focus session enforcement + Surgical Settings Guard + SafetyGuard
  */
 class AnchorAccessibilityService : AccessibilityService() {
 
@@ -62,14 +59,25 @@ class AnchorAccessibilityService : AccessibilityService() {
     private var lastBackActionMillis: Long = 0L
 
     @Volatile
+    private var lastNoScrollOverlayMillis: Long = 0L
+
+    @Volatile
     private var currentlyInShortForm: Boolean = false
+
+    @Volatile
+    private var currentlyInWholeAppShortForm: Boolean = false
+
+    @Volatile
+    private var currentShortFormLabel: String = "Short-Form"
 
     @Volatile
     private var pendingShortFormSeconds: Int = 0
 
     private val timeBoxedUnlockUntilMillis = ConcurrentHashMap<String, Long>()
     private val cachedAppUsageMillis = ConcurrentHashMap<String, Long>()
+    private val cachedAppOpenCounts = ConcurrentHashMap<String, Int>()
     private val lastNoScrollLogMillis = ConcurrentHashMap<String, Long>()
+
     @Volatile
     private var lastUsageRefreshMillis: Long = 0L
     private var tickerJob: Job? = null
@@ -119,7 +127,8 @@ class AnchorAccessibilityService : AccessibilityService() {
         }
 
         val settings = currentSettings
-        if (!settings.masterProtectionEnabled) {
+        val now = System.currentTimeMillis()
+        if (!settings.masterProtectionEnabled || settings.isProtectionPausedNow(now)) {
             currentlyInShortForm = false
             return
         }
@@ -130,12 +139,10 @@ class AnchorAccessibilityService : AccessibilityService() {
         val isShortFormWatchlist = ruleEngine.isShortFormWatchlistPackage(pkg)
         val isSettings = ruleEngine.isSettingsPackage(pkg)
 
-        // Zero-jank rule: Ignore content changes for non-watchlist apps
         if (isContentChange && !isShortFormWatchlist && !(settings.strictModeEnabled && isSettings)) {
             return
         }
 
-        val now = System.currentTimeMillis()
         if (isWindowChange) {
             if (pkg != lastPackage || (now - lastWindowChangeMillis) >= 250L) {
                 lastPackage = pkg
@@ -144,7 +151,9 @@ class AnchorAccessibilityService : AccessibilityService() {
                 if (!isShortFormWatchlist) {
                     currentlyInShortForm = false
                 }
-                handleBePresentRule(pkg, settings)
+                if (!handleFocusRestriction(pkg, settings, now)) {
+                    handleBePresentRule(pkg, settings)
+                }
             }
         }
 
@@ -157,7 +166,7 @@ class AnchorAccessibilityService : AccessibilityService() {
             }
         }
 
-        // NoScroll Option C Engine (Watchlist-only, separate content debounce)
+        // NoScroll Progressive 3-Stage Engine (Watchlist-only)
         if (settings.noScrollEnabled && isShortFormWatchlist) {
             if (isContentChange && (now - lastContentInspectMillis) < 500L && !settings.nodeInspectorEnabled) {
                 return
@@ -177,12 +186,38 @@ class AnchorAccessibilityService : AccessibilityService() {
             }
 
             currentlyInShortForm = inspection.isShortFormDetected
-            if (inspection.isShortFormDetected && isShortFormBudgetExhausted(settings)) {
+            currentlyInWholeAppShortForm = ruleEngine.isWholeAppRule(pkg)
+            if (inspection.isShortFormDetected) {
                 val label = inspection.matchedRuleLabel ?: "Short-Form"
-                performCooldownBack(label)
-                logNoScrollIntervention(pkg, label)
+                currentShortFormLabel = label
+                evaluateAndHandleNoScroll(pkg, label, settings, now)
             }
         }
+    }
+
+    private fun handleFocusRestriction(pkg: String, settings: AnchorSettings, nowMillis: Long): Boolean {
+        val focus = settings.activeFocusState ?: return false
+        if (!focus.mode.restrictsApps || focus.isPaused) return false
+        val remainingSecs = FocusEngineHelper.remainingSeconds(focus, nowMillis)
+        if (remainingSecs <= 0 || !focus.restrictedPackages.contains(pkg)) return false
+
+        val minsLeft = ((remainingSecs + 59) / 60).coerceAtLeast(1)
+        val appName = appRulesByPackage[pkg]?.appName ?: pkg.substringAfterLast('.')
+        mainHandler.post {
+            if (overlayManager.isShowing()) return@post
+            overlayManager.showTimeBoxedPrompt(
+                badgeText = "ANCHOR \u2022 ${focus.mode.title.uppercase()}",
+                headline = "In Focus Mode",
+                subtitle = "$appName is paused during your ${focus.mode.title} session ($minsLeft min remaining).",
+                allowTimeBoxedUnlocks = false,
+                isDarkTheme = isDarkOverlay(settings),
+                onUnlockMinutes = {},
+                onGoBack = {
+                    performGlobalAction(GLOBAL_ACTION_HOME)
+                }
+            )
+        }
+        return true
     }
 
     private fun handleBePresentRule(pkg: String, settings: AnchorSettings) {
@@ -200,17 +235,22 @@ class AnchorAccessibilityService : AccessibilityService() {
             if (System.currentTimeMillis() < unlockedUntil) return
         }
 
+        val prompt = BePresentPolicy.evaluate(
+            appName = rule.appName,
+            openCountToday = cachedAppOpenCounts[pkg] ?: 0,
+            usedMinutesToday = (usedTodayMillis / 60_000L).toInt(),
+            isAlwaysBlocked = enforceBlock,
+            dailyLimitMinutes = rule.dailyLimitMinutes
+        )
+
         mainHandler.post {
             if (overlayManager.isShowing()) return@post
-            val subtitle = when {
-                enforceBlock -> "This app is blocked by your Focus Rules."
-                dailyLimitReached -> "Daily ${rule.dailyLimitMinutes}m limit reached for ${rule.appName}."
-                else -> "How long do you need ${rule.appName}?"
-            }
             overlayManager.showTimeBoxedPrompt(
-                appName = rule.appName,
-                subtitle = subtitle,
-                allowTimeBoxedUnlocks = !hardBlocked,
+                badgeText = "ANCHOR \u2022 BEPRESENT",
+                headline = prompt.headline,
+                subtitle = prompt.subtitle,
+                allowTimeBoxedUnlocks = prompt.allowContinue,
+                isDarkTheme = isDarkOverlay(settings),
                 onUnlockMinutes = { mins ->
                     val until = System.currentTimeMillis() + (mins * 60_000L)
                     timeBoxedUnlockUntilMillis[pkg] = until
@@ -253,6 +293,59 @@ class AnchorAccessibilityService : AccessibilityService() {
         }
     }
 
+    private fun evaluateAndHandleNoScroll(
+        pkg: String,
+        label: String,
+        settings: AnchorSettings,
+        nowMillis: Long
+    ) {
+        val today = LocalDate.now().toString()
+        val totalUsed = settings.shortFormUsedSecondsToday + pendingShortFormSeconds
+        val stage = NoScrollStagePolicy.evaluateStage(
+            dailyLimitMinutes = settings.shortFormDailyLimitMinutes,
+            usedSecondsToday = totalUsed,
+            todayDateKey = today,
+            stage1ShownDateKey = settings.noScrollStage1DateKey,
+            tempUnlockUntilMillis = settings.noScrollTempUnlockUntilMillis,
+            nowMillis = nowMillis
+        )
+        if (stage == NoScrollStagePolicy.Stage.NONE) return
+        if (nowMillis - lastNoScrollOverlayMillis < 1_500L) return
+        lastNoScrollOverlayMillis = nowMillis
+
+        val app = application as AnchorApplication
+        if (stage == NoScrollStagePolicy.Stage.AWARENESS) {
+            serviceScope.launch { app.preferences.markNoScrollStage1ShownToday() }
+        }
+
+        mainHandler.post {
+            if (overlayManager.isShowing()) return@post
+            overlayManager.showNoScrollOverlay(
+                stage = stage,
+                feedLabel = label,
+                usedSeconds = totalUsed,
+                limitMinutes = settings.shortFormDailyLimitMinutes,
+                isDarkTheme = isDarkOverlay(settings),
+                onContinue = {
+                    logNoScrollIntervention(pkg, label, userLeft = false)
+                },
+                onTempUnlock2m = {
+                    val until = System.currentTimeMillis() + 120_000L
+                    serviceScope.launch { app.preferences.setNoScrollTempUnlock(until) }
+                    logNoScrollIntervention(pkg, label, userLeft = false)
+                },
+                onLeaveFeed = {
+                    logNoScrollIntervention(pkg, label, userLeft = true)
+                    if (currentlyInWholeAppShortForm) {
+                        performGlobalAction(GLOBAL_ACTION_HOME)
+                    } else {
+                        performGlobalAction(GLOBAL_ACTION_BACK)
+                    }
+                }
+            )
+        }
+    }
+
     private fun startTicker(app: AnchorApplication) {
         tickerJob?.cancel()
         tickerJob = serviceScope.launch {
@@ -266,26 +359,27 @@ class AnchorAccessibilityService : AccessibilityService() {
                     continue
                 }
 
+                val nowMs = System.currentTimeMillis()
                 val settings = currentSettings
-                if (!settings.masterProtectionEnabled) {
+                if (!settings.masterProtectionEnabled || settings.isProtectionPausedNow(nowMs)) {
                     flushPendingShortFormSeconds(app)
                     continue
                 }
 
-                // 1. Check expired Time-Boxed Unlock & per-app Daily Limit for active foreground app
+                if (nowMs - lastUsageRefreshMillis >= 15_000L) {
+                    lastUsageRefreshMillis = nowMs
+                    val snapshot = app.usageStatsHelper.getTodayUsageStatsByPackage()
+                    snapshot.forEach { (p, stats) ->
+                        cachedAppUsageMillis[p] = stats.foregroundMillis
+                        cachedAppOpenCounts[p] = stats.openCount
+                    }
+                }
+
                 val activePkg = lastPackage
                 if (activePkg != null) {
                     val activeRule = appRulesByPackage[activePkg]
                     if (activeRule != null && activeRule.dailyLimitMinutes > 0 && !activeRule.isBlocked) {
-                        val nowMs = System.currentTimeMillis()
-                        if (nowMs - lastUsageRefreshMillis >= 15_000L) {
-                            lastUsageRefreshMillis = nowMs
-                            val snapshot = app.usageStatsHelper.getTodayUsageMillisByPackage()
-                            cachedAppUsageMillis.clear()
-                            cachedAppUsageMillis.putAll(snapshot)
-                        } else {
-                            cachedAppUsageMillis[activePkg] = (cachedAppUsageMillis[activePkg] ?: 0L) + 1_000L
-                        }
+                        cachedAppUsageMillis[activePkg] = (cachedAppUsageMillis[activePkg] ?: 0L) + 1_000L
                         val limitMs = activeRule.dailyLimitMinutes * 60_000L
                         if ((cachedAppUsageMillis[activePkg] ?: 0L) >= limitMs) {
                             handleBePresentRule(activePkg, settings)
@@ -293,7 +387,7 @@ class AnchorAccessibilityService : AccessibilityService() {
                     }
 
                     val unlockUntil = timeBoxedUnlockUntilMillis[activePkg]
-                    if (unlockUntil != null && System.currentTimeMillis() >= unlockUntil) {
+                    if (unlockUntil != null && nowMs >= unlockUntil) {
                         timeBoxedUnlockUntilMillis.remove(activePkg)
                         serviceScope.launch {
                             app.preferences.clearTimeBoxUnlock(activePkg)
@@ -302,15 +396,16 @@ class AnchorAccessibilityService : AccessibilityService() {
                     }
                 }
 
-                // 2. Track Short-Form budget only while screen is on and actively viewing Reels/Shorts
-                if (currentlyInShortForm && settings.noScrollEnabled) {
+                if (currentlyInShortForm && settings.noScrollEnabled && activePkg != null) {
                     pendingShortFormSeconds += 1
-                    val exhausted = isShortFormBudgetExhausted(settings)
+                    val limitSecs = settings.shortFormDailyLimitMinutes * 60
+                    val totalUsed = settings.shortFormUsedSecondsToday + pendingShortFormSeconds
+                    val exhausted = settings.shortFormDailyLimitMinutes <= 0 || totalUsed >= limitSecs
                     if (exhausted || pendingShortFormSeconds >= 10) {
                         flushPendingShortFormSeconds(app)
                     }
                     if (exhausted) {
-                        performCooldownBack("Daily Short-Form Limit")
+                        evaluateAndHandleNoScroll(activePkg, currentShortFormLabel, settings, nowMs)
                     }
                 } else if (pendingShortFormSeconds > 0) {
                     flushPendingShortFormSeconds(app)
@@ -319,10 +414,15 @@ class AnchorAccessibilityService : AccessibilityService() {
         }
     }
 
-    private fun isShortFormBudgetExhausted(settings: AnchorSettings): Boolean {
-        if (settings.shortFormDailyLimitMinutes <= 0) return true
-        val totalUsed = settings.shortFormUsedSecondsToday + pendingShortFormSeconds
-        return totalUsed >= (settings.shortFormDailyLimitMinutes * 60)
+    private fun isDarkOverlay(settings: AnchorSettings): Boolean {
+        return when (settings.themeMode) {
+            com.anchor.focus.ui.theme.ThemeMode.LIGHT -> false
+            com.anchor.focus.ui.theme.ThemeMode.DARK -> true
+            com.anchor.focus.ui.theme.ThemeMode.SYSTEM -> {
+                val nightMask = resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK
+                nightMask == android.content.res.Configuration.UI_MODE_NIGHT_YES
+            }
+        }
     }
 
     private suspend fun flushPendingShortFormSeconds(app: AnchorApplication) {
@@ -332,10 +432,10 @@ class AnchorAccessibilityService : AccessibilityService() {
         app.preferences.addShortFormUsedSeconds(delta)
     }
 
-    private fun logNoScrollIntervention(packageName: String, label: String) {
+    private fun logNoScrollIntervention(packageName: String, label: String, userLeft: Boolean) {
         val now = System.currentTimeMillis()
         val lastLogged = lastNoScrollLogMillis[packageName] ?: 0L
-        if (now - lastLogged < 60_000L) return
+        if (now - lastLogged < 45_000L) return
         lastNoScrollLogMillis[packageName] = now
 
         val app = application as AnchorApplication
@@ -347,8 +447,8 @@ class AnchorAccessibilityService : AccessibilityService() {
                     packageName = packageName,
                     appName = label,
                     interventionType = "NO_SCROLL",
-                    userLeft = true,
-                    estimatedSavedSeconds = ReclaimCalculator.conservativeSavedSeconds("NO_SCROLL", userLeft = true)
+                    userLeft = userLeft,
+                    estimatedSavedSeconds = ReclaimCalculator.conservativeSavedSeconds("NO_SCROLL", userLeft)
                 )
             )
         }
@@ -356,7 +456,7 @@ class AnchorAccessibilityService : AccessibilityService() {
 
     private fun performCooldownBack(reason: String) {
         val now = System.currentTimeMillis()
-        if (now - lastBackActionMillis < 500L) return
+        if (now - lastBackActionMillis < 1_000L) return
         lastBackActionMillis = now
         MonitorStateHolder.onShortFormBlocked(reason)
         mainHandler.post {

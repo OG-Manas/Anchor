@@ -13,8 +13,8 @@ import android.widget.LinearLayout
 import android.widget.TextView
 
 /**
- * Draws mindful friction & time-boxed unlock overlays directly via
- * WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY (no SYSTEM_ALERT_WINDOW needed).
+ * Draws calm, theme-matched mindful friction, NoScroll boundary, and Focus shield overlays
+ * directly via TYPE_ACCESSIBILITY_OVERLAY (no SYSTEM_ALERT_WINDOW needed).
  */
 class AccessibilityOverlayManager(private val service: AccessibilityService) {
 
@@ -25,43 +25,82 @@ class AccessibilityOverlayManager(private val service: AccessibilityService) {
 
     fun isShowing(): Boolean = currentOverlay != null
 
+    private data class OverlayPalette(
+        val bgHex: String,
+        val titleHex: String,
+        val subtitleHex: String,
+        val primaryHex: String,
+        val onPrimaryHex: String,
+        val secondaryBgHex: String,
+        val outlineHex: String
+    )
+
+    private fun paletteFor(isDarkTheme: Boolean): OverlayPalette {
+        return if (isDarkTheme) {
+            OverlayPalette(
+                bgHex = "#F5131416",
+                titleHex = "#F3F2EE",
+                subtitleHex = "#9BA0A8",
+                primaryHex = "#6FC2A3",
+                onPrimaryHex = "#0A291E",
+                secondaryBgHex = "#25282D",
+                outlineHex = "#34383F"
+            )
+        } else {
+            OverlayPalette(
+                bgHex = "#F7FAF8F5",
+                titleHex = "#1C1D1F",
+                subtitleHex = "#63676D",
+                primaryHex = "#3F7D67",
+                onPrimaryHex = "#FFFFFF",
+                secondaryBgHex = "#F0EDE6",
+                outlineHex = "#DCD7CC"
+            )
+        }
+    }
+
     fun showTimeBoxedPrompt(
-        appName: String,
+        badgeText: String = "ANCHOR \u2022 BEPRESENT",
+        headline: String,
         subtitle: String,
         allowTimeBoxedUnlocks: Boolean,
+        isDarkTheme: Boolean = true,
         onUnlockMinutes: (Int) -> Unit,
         onGoBack: () -> Unit
     ) {
         dismiss()
+        val p = paletteFor(isDarkTheme)
+        val density = service.resources.displayMetrics.density
 
         val root = LinearLayout(service).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER
-            setBackgroundColor(Color.parseColor("#F50D1117"))
-            setPadding(64, 96, 64, 96)
+            setBackgroundColor(Color.parseColor(p.bgHex))
+            setPadding((28 * density).toInt(), (48 * density).toInt(), (28 * density).toInt(), (48 * density).toInt())
         }
 
         val badge = TextView(service).apply {
-            text = "ANCHOR \u2022 MINDFUL PAUSE"
-            textSize = 12f
-            setTextColor(Color.parseColor("#4FD1C5"))
+            text = badgeText
+            textSize = 11f
+            letterSpacing = 0.08f
+            setTextColor(Color.parseColor(p.primaryHex))
             gravity = Gravity.CENTER
         }
 
         val title = TextView(service).apply {
-            text = appName
+            text = headline
             textSize = 26f
-            setTextColor(Color.parseColor("#F0F6FC"))
+            setTextColor(Color.parseColor(p.titleHex))
             gravity = Gravity.CENTER
-            setPadding(0, 24, 0, 12)
+            setPadding(0, (14 * density).toInt(), 0, (10 * density).toInt())
         }
 
         val message = TextView(service).apply {
             text = subtitle
             textSize = 15f
-            setTextColor(Color.parseColor("#8B949E"))
+            setTextColor(Color.parseColor(p.subtitleHex))
             gravity = Gravity.CENTER
-            setPadding(0, 0, 0, 48)
+            setPadding(0, 0, 0, (28 * density).toInt())
         }
 
         root.addView(badge)
@@ -76,9 +115,9 @@ class AccessibilityOverlayManager(private val service: AccessibilityService) {
             listOf(2, 5, 10).forEach { mins ->
                 val btn = createStyledButton(
                     label = "${mins}m",
-                    bgHex = "#21262D",
-                    textHex = "#4FD1C5",
-                    strokeHex = "#30363D"
+                    bgHex = p.secondaryBgHex,
+                    textHex = p.primaryHex,
+                    strokeHex = p.outlineHex
                 ) {
                     dismiss()
                     onUnlockMinutes(mins)
@@ -86,22 +125,137 @@ class AccessibilityOverlayManager(private val service: AccessibilityService) {
                 val lp = LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.WRAP_CONTENT,
                     LinearLayout.LayoutParams.WRAP_CONTENT
-                ).apply { setMargins(12, 0, 12, 0) }
+                ).apply { setMargins((6 * density).toInt(), 0, (6 * density).toInt(), 0) }
                 buttonRow.addView(btn, lp)
             }
             root.addView(buttonRow)
         }
 
-        val backBtn = createStyledButton("Step Back", "#4FD1C5", "#062926") {
+        val backBtn = createStyledButton(
+            label = "Step Back",
+            bgHex = p.primaryHex,
+            textHex = p.onPrimaryHex
+        ) {
             dismiss()
             onGoBack()
         }
         val backLp = LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.MATCH_PARENT,
             LinearLayout.LayoutParams.WRAP_CONTENT
-        ).apply { setMargins(0, 40, 0, 0) }
+        ).apply { setMargins(0, (24 * density).toInt(), 0, 0) }
         root.addView(backBtn, backLp)
 
+        attachOverlay(root)
+    }
+
+    fun showNoScrollOverlay(
+        stage: NoScrollStagePolicy.Stage,
+        feedLabel: String,
+        usedSeconds: Int,
+        limitMinutes: Int,
+        isDarkTheme: Boolean,
+        onContinue: () -> Unit,
+        onTempUnlock2m: () -> Unit,
+        onLeaveFeed: () -> Unit
+    ) {
+        dismiss()
+        val p = paletteFor(isDarkTheme)
+        val density = service.resources.displayMetrics.density
+
+        val root = LinearLayout(service).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+            setBackgroundColor(Color.parseColor(p.bgHex))
+            setPadding((28 * density).toInt(), (48 * density).toInt(), (28 * density).toInt(), (48 * density).toInt())
+        }
+
+        val badge = TextView(service).apply {
+            text = "ANCHOR \u2022 NOSCROLL"
+            textSize = 11f
+            letterSpacing = 0.08f
+            setTextColor(Color.parseColor(p.primaryHex))
+            gravity = Gravity.CENTER
+        }
+
+        val title = TextView(service).apply {
+            text = stage.headline
+            textSize = 26f
+            setTextColor(Color.parseColor(p.titleHex))
+            gravity = Gravity.CENTER
+            setPadding(0, (14 * density).toInt(), 0, (10 * density).toInt())
+        }
+
+        val usedText = if (limitMinutes > 0) {
+            val usedM = usedSeconds / 60
+            "$feedLabel \u2022 ${usedM}m of ${limitMinutes}m used today"
+        } else {
+            "$feedLabel \u2022 0m daily budget"
+        }
+
+        val message = TextView(service).apply {
+            text = "${stage.message}\n\n$usedText"
+            textSize = 15f
+            setTextColor(Color.parseColor(p.subtitleHex))
+            gravity = Gravity.CENTER
+            setPadding(0, 0, 0, (28 * density).toInt())
+        }
+
+        root.addView(badge)
+        root.addView(title)
+        root.addView(message)
+
+        val leaveBtn = createStyledButton(
+            label = "Leave Feed",
+            bgHex = p.primaryHex,
+            textHex = p.onPrimaryHex
+        ) {
+            dismiss()
+            onLeaveFeed()
+        }
+        root.addView(
+            leaveBtn,
+            LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            )
+        )
+
+        if (stage == NoScrollStagePolicy.Stage.AWARENESS) {
+            val contBtn = createStyledButton(
+                label = "Continue",
+                bgHex = p.secondaryBgHex,
+                textHex = p.titleHex,
+                strokeHex = p.outlineHex
+            ) {
+                dismiss()
+                onContinue()
+            }
+            val lp = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { setMargins(0, (12 * density).toInt(), 0, 0) }
+            root.addView(contBtn, lp)
+        } else if (stage == NoScrollStagePolicy.Stage.BOUNDARY) {
+            val unlockBtn = createStyledButton(
+                label = "Allow 2 more minutes",
+                bgHex = p.secondaryBgHex,
+                textHex = p.primaryHex,
+                strokeHex = p.outlineHex
+            ) {
+                dismiss()
+                onTempUnlock2m()
+            }
+            val lp = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { setMargins(0, (12 * density).toInt(), 0, 0) }
+            root.addView(unlockBtn, lp)
+        }
+
+        attachOverlay(root)
+    }
+
+    private fun attachOverlay(root: View) {
         val params = WindowManager.LayoutParams(
             WindowManager.LayoutParams.MATCH_PARENT,
             WindowManager.LayoutParams.MATCH_PARENT,

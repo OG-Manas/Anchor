@@ -57,3 +57,21 @@ data class InterventionLogEntity(
     val userLeft: Boolean,
     val estimatedSavedSeconds: Int = 0 // 0 when user continued or no defensible estimate
 )
+
+@Entity(
+    tableName = "completed_focus_sessions",
+    indices = [Index(value = ["dateKey"])]
+)
+data class CompletedFocusSessionEntity(
+    @PrimaryKey(autoGenerate = true)
+    val id: Long = 0,
+    val dateKey: String, // YYYY-MM-DD
+    val startMillis: Long,
+    val endMillis: Long,
+    val plannedMinutes: Int,
+    val actualSeconds: Int,
+    val modeName: String, // "DEEP_FOCUS", "STUDY", "REST", "CUSTOM"
+    val completed: Boolean,
+    val reflection: String = "",
+    val estimatedReclaimedSeconds: Int = 0
+)

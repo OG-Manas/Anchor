@@ -12,14 +12,26 @@ import androidx.datastore.preferences.preferencesDataStore
 import com.anchor.focus.core.security.PinSecurityManager
 import com.anchor.focus.core.security.PinThrottlePolicy
 import com.anchor.focus.data.reclaim.ReclaimCalculator
+import com.anchor.focus.service.FocusMode
 import com.anchor.focus.ui.theme.ThemeMode
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import org.json.JSONArray
 import org.json.JSONObject
 import java.time.LocalDate
 
 private val Context.anchorDataStore: DataStore<Preferences> by preferencesDataStore(name = "anchor_secure_prefs")
+
+data class ActiveFocusState(
+    val mode: FocusMode,
+    val plannedMinutes: Int,
+    val startedAtMillis: Long,
+    val endAtMillis: Long,
+    val isPaused: Boolean = false,
+    val pausedRemainingSeconds: Int = 0,
+    val restrictedPackages: Set<String> = emptySet()
+)
 
 data class AnchorSettings(
     val masterProtectionEnabled: Boolean = true,
@@ -32,19 +44,27 @@ data class AnchorSettings(
     val pinLockedUntilMillis: Long = 0L,
     val darkTheme: Boolean = true,
     val themeMode: ThemeMode = ThemeMode.DARK,
+    val hasCompletedRealityCheck: Boolean = false,
     val dailyReclaimGoalMinutes: Int = 30,
     val comparisonUnit: ReclaimCalculator.ComparisonUnit = ReclaimCalculator.ComparisonUnit.READING,
-    val shortFormDailyLimitMinutes: Int = 5, // Option C: 0 = Instant block, >0 = Daily budget then block
+    val shortFormDailyLimitMinutes: Int = 5,
     val shortFormUsedSecondsToday: Int = 0,
+    val noScrollTempUnlockUntilMillis: Long = 0L,
+    val noScrollStage1DateKey: String = "",
     val nodeInspectorEnabled: Boolean = false,
     val emergencyPauseUntilMillis: Long = 0L,
-    val timeBoxUnlocks: Map<String, Long> = emptyMap()
+    val timeBoxUnlocks: Map<String, Long> = emptyMap(),
+    val activeFocusState: ActiveFocusState? = null
 ) {
     val shortFormRemainingSeconds: Int
         get() = ((shortFormDailyLimitMinutes * 60) - shortFormUsedSecondsToday).coerceAtLeast(0)
 
     val isShortFormBudgetExhausted: Boolean
         get() = shortFormDailyLimitMinutes <= 0 || shortFormUsedSecondsToday >= (shortFormDailyLimitMinutes * 60)
+
+    fun isProtectionPausedNow(nowMillis: Long = System.currentTimeMillis()): Boolean {
+        return emergencyPauseUntilMillis > nowMillis
+    }
 }
 
 class AnchorPreferences(private val context: Context) {
@@ -61,21 +81,24 @@ class AnchorPreferences(private val context: Context) {
         val PIN_LOCKED_UNTIL = longPreferencesKey("pin_locked_until_millis")
         val DARK_THEME = booleanPreferencesKey("dark_theme")
         val THEME_MODE = stringPreferencesKey("theme_mode")
+        val HAS_COMPLETED_REALITY_CHECK = booleanPreferencesKey("has_completed_reality_check")
         val DAILY_RECLAIM_GOAL_MINUTES = intPreferencesKey("daily_reclaim_goal_minutes")
         val COMPARISON_UNIT = stringPreferencesKey("reclaim_comparison_unit")
         val SHORT_FORM_LIMIT_MINUTES = intPreferencesKey("short_form_daily_limit_minutes")
         val SHORT_FORM_USED_SECONDS = intPreferencesKey("short_form_used_seconds_today")
         val SHORT_FORM_DATE_KEY = stringPreferencesKey("short_form_usage_date_key")
+        val NOSCROLL_TEMP_UNLOCK_UNTIL = longPreferencesKey("noscroll_temp_unlock_until")
+        val NOSCROLL_STAGE1_DATE = stringPreferencesKey("noscroll_stage1_date_key")
         val NODE_INSPECTOR_ENABLED = booleanPreferencesKey("node_inspector_enabled")
         val EMERGENCY_PAUSE_UNTIL = longPreferencesKey("emergency_pause_until")
         val TIME_BOX_UNLOCKS_JSON = stringPreferencesKey("time_box_unlocks_json")
+        val ACTIVE_FOCUS_JSON = stringPreferencesKey("active_focus_json")
     }
 
     val settingsFlow: Flow<AnchorSettings> = context.anchorDataStore.data.map { prefs ->
         val today = LocalDate.now().toString()
         val storedDate = prefs[Keys.SHORT_FORM_DATE_KEY].orEmpty()
         val usedSeconds = if (storedDate == today) prefs[Keys.SHORT_FORM_USED_SECONDS] ?: 0 else 0
-
         val legacyDark = prefs[Keys.DARK_THEME] ?: true
         val resolvedThemeMode = prefs[Keys.THEME_MODE]?.let { raw ->
             ThemeMode.entries.firstOrNull { it.name == raw }
@@ -95,13 +118,17 @@ class AnchorPreferences(private val context: Context) {
             pinLockedUntilMillis = prefs[Keys.PIN_LOCKED_UNTIL] ?: 0L,
             darkTheme = resolvedThemeMode == ThemeMode.DARK,
             themeMode = resolvedThemeMode,
+            hasCompletedRealityCheck = prefs[Keys.HAS_COMPLETED_REALITY_CHECK] ?: false,
             dailyReclaimGoalMinutes = prefs[Keys.DAILY_RECLAIM_GOAL_MINUTES] ?: 30,
             comparisonUnit = resolvedUnit,
             shortFormDailyLimitMinutes = prefs[Keys.SHORT_FORM_LIMIT_MINUTES] ?: 5,
             shortFormUsedSecondsToday = usedSeconds,
+            noScrollTempUnlockUntilMillis = prefs[Keys.NOSCROLL_TEMP_UNLOCK_UNTIL] ?: 0L,
+            noScrollStage1DateKey = prefs[Keys.NOSCROLL_STAGE1_DATE].orEmpty(),
             nodeInspectorEnabled = prefs[Keys.NODE_INSPECTOR_ENABLED] ?: false,
             emergencyPauseUntilMillis = prefs[Keys.EMERGENCY_PAUSE_UNTIL] ?: 0L,
-            timeBoxUnlocks = parseUnlocksMap(prefs[Keys.TIME_BOX_UNLOCKS_JSON])
+            timeBoxUnlocks = parseUnlocksMap(prefs[Keys.TIME_BOX_UNLOCKS_JSON]),
+            activeFocusState = parseFocusState(prefs[Keys.ACTIVE_FOCUS_JSON])
         )
     }
 
@@ -143,12 +170,13 @@ class AnchorPreferences(private val context: Context) {
         }
     }
 
-    suspend fun resetTodayShortFormUsage() {
+    suspend fun markNoScrollStage1ShownToday() {
         val today = LocalDate.now().toString()
-        context.anchorDataStore.edit { prefs ->
-            prefs[Keys.SHORT_FORM_DATE_KEY] = today
-            prefs[Keys.SHORT_FORM_USED_SECONDS] = 0
-        }
+        context.anchorDataStore.edit { it[Keys.NOSCROLL_STAGE1_DATE] = today }
+    }
+
+    suspend fun setNoScrollTempUnlock(untilMillis: Long) {
+        context.anchorDataStore.edit { it[Keys.NOSCROLL_TEMP_UNLOCK_UNTIL] = untilMillis }
     }
 
     suspend fun setNodeInspectorEnabled(enabled: Boolean) {
@@ -164,6 +192,10 @@ class AnchorPreferences(private val context: Context) {
             it[Keys.THEME_MODE] = mode.name
             it[Keys.DARK_THEME] = mode == ThemeMode.DARK
         }
+    }
+
+    suspend fun setHasCompletedRealityCheck(completed: Boolean) {
+        context.anchorDataStore.edit { it[Keys.HAS_COMPLETED_REALITY_CHECK] = completed }
     }
 
     suspend fun setDailyReclaimGoalMinutes(minutes: Int) {
@@ -191,6 +223,16 @@ class AnchorPreferences(private val context: Context) {
             map.remove(packageName)
             map.entries.removeIf { it.value <= now }
             prefs[Keys.TIME_BOX_UNLOCKS_JSON] = encodeUnlocksMap(map)
+        }
+    }
+
+    suspend fun saveActiveFocusState(state: ActiveFocusState?) {
+        context.anchorDataStore.edit { prefs ->
+            if (state == null) {
+                prefs.remove(Keys.ACTIVE_FOCUS_JSON)
+            } else {
+                prefs[Keys.ACTIVE_FOCUS_JSON] = encodeFocusState(state)
+            }
         }
     }
 
@@ -235,16 +277,17 @@ class AnchorPreferences(private val context: Context) {
         return valid to nextState
     }
 
-    suspend fun verifyPin(pin: String): Boolean {
-        val prefs = context.anchorDataStore.data.first()
-        val hash = prefs[Keys.PIN_HASH].orEmpty()
-        val salt = prefs[Keys.PIN_SALT].orEmpty()
-        return PinSecurityManager.verifyPin(pin, hash, salt)
-    }
-
     suspend fun triggerEmergencyPause(durationMillis: Long) {
         val until = System.currentTimeMillis() + durationMillis
         context.anchorDataStore.edit { it[Keys.EMERGENCY_PAUSE_UNTIL] = until }
+    }
+
+    suspend fun clearEmergencyPause() {
+        context.anchorDataStore.edit { it[Keys.EMERGENCY_PAUSE_UNTIL] = 0L }
+    }
+
+    suspend fun resetAllPreferences() {
+        context.anchorDataStore.edit { it.clear() }
     }
 
     private fun parseUnlocksMap(rawJson: String?): Map<String, Long> {
@@ -270,5 +313,45 @@ class AnchorPreferences(private val context: Context) {
             obj.put(pkg, expiry)
         }
         return obj.toString()
+    }
+
+    private fun parseFocusState(rawJson: String?): ActiveFocusState? {
+        if (rawJson.isNullOrBlank()) return null
+        return try {
+            val obj = JSONObject(rawJson)
+            val mode = FocusMode.entries.firstOrNull { it.name == obj.optString("mode") } ?: FocusMode.DEEP_FOCUS
+            val pkgsArr = obj.optJSONArray("restrictedPackages")
+            val pkgs = LinkedHashSet<String>()
+            if (pkgsArr != null) {
+                for (i in 0 until pkgsArr.length()) {
+                    pkgsArr.optString(i).takeIf { it.isNotBlank() }?.let { pkgs.add(it) }
+                }
+            }
+            ActiveFocusState(
+                mode = mode,
+                plannedMinutes = obj.optInt("plannedMinutes", 25),
+                startedAtMillis = obj.optLong("startedAtMillis", 0L),
+                endAtMillis = obj.optLong("endAtMillis", 0L),
+                isPaused = obj.optBoolean("isPaused", false),
+                pausedRemainingSeconds = obj.optInt("pausedRemainingSeconds", 0),
+                restrictedPackages = pkgs
+            )
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private fun encodeFocusState(state: ActiveFocusState): String {
+        val arr = JSONArray()
+        state.restrictedPackages.forEach { arr.put(it) }
+        return JSONObject().apply {
+            put("mode", state.mode.name)
+            put("plannedMinutes", state.plannedMinutes)
+            put("startedAtMillis", state.startedAtMillis)
+            put("endAtMillis", state.endAtMillis)
+            put("isPaused", state.isPaused)
+            put("pausedRemainingSeconds", state.pausedRemainingSeconds)
+            put("restrictedPackages", arr)
+        }.toString()
     }
 }

@@ -196,6 +196,7 @@ internal fun ScreenTimeSummaryCard(
     usageAccessGranted: Boolean,
     overview: ReclaimCalculator.ReclaimOverview,
     nightMillis: Long,
+    totalOpensToday: Int = 0,
     onOpenSystemTab: () -> Unit
 ) {
     AnchorCard {
@@ -254,16 +255,32 @@ internal fun ScreenTimeSummaryCard(
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
-                    Surface(
-                        color = MaterialTheme.colorScheme.surfaceVariant,
-                        shape = MaterialTheme.shapes.small
+                    Column(
+                        horizontalAlignment = Alignment.End,
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        Text(
-                            text = "Night ${formatDurationMinutes(nightMins)}",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
-                        )
+                        Surface(
+                            color = MaterialTheme.colorScheme.surfaceVariant,
+                            shape = MaterialTheme.shapes.small
+                        ) {
+                            Text(
+                                text = "$totalOpensToday app opens",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                            )
+                        }
+                        Surface(
+                            color = MaterialTheme.colorScheme.surfaceVariant,
+                            shape = MaterialTheme.shapes.small
+                        ) {
+                            Text(
+                                text = "Night ${formatDurationMinutes(nightMins)}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                            )
+                        }
                     }
                 }
             }
@@ -500,11 +517,14 @@ internal fun HeroBudgetModule(
                 strokeCap = StrokeCap.Round
             )
 
+            var showCustomBudgetDialog by remember { mutableStateOf(false) }
+
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                listOf(0 to "0m", 5 to "5m", 10 to "10m", 15 to "15m").forEach { (mins, label) ->
+                val presets = listOf(0, 5, 10, 15)
+                presets.forEach { mins ->
                     val selected = limitMins == mins
                     FilterChip(
                         selected = selected,
@@ -521,7 +541,7 @@ internal fun HeroBudgetModule(
                             },
                         label = {
                             Text(
-                                text = label,
+                                text = "${mins}m",
                                 modifier = Modifier.fillMaxWidth(),
                                 textAlign = TextAlign.Center
                             )
@@ -540,6 +560,71 @@ internal fun HeroBudgetModule(
                         )
                     )
                 }
+                val isCustom = limitMins !in presets
+                FilterChip(
+                    selected = isCustom,
+                    onClick = { showCustomBudgetDialog = true },
+                    modifier = Modifier
+                        .weight(1f)
+                        .heightIn(min = 48.dp),
+                    label = {
+                        Text(
+                            text = if (isCustom) "${limitMins}m" else "Custom",
+                            modifier = Modifier.fillMaxWidth(),
+                            textAlign = TextAlign.Center
+                        )
+                    },
+                    shape = MaterialTheme.shapes.small,
+                    border = if (isCustom) {
+                        BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.65f))
+                    } else {
+                        BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                    },
+                    colors = FilterChipDefaults.filterChipColors(
+                        containerColor = MaterialTheme.colorScheme.surfaceVariant,
+                        labelColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                        selectedContainerColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.16f),
+                        selectedLabelColor = MaterialTheme.colorScheme.primary
+                    )
+                )
+            }
+
+            if (showCustomBudgetDialog) {
+                var customInput by remember { mutableStateOf(limitMins.toString()) }
+                val parsed = customInput.toIntOrNull()
+                AlertDialog(
+                    onDismissRequest = { showCustomBudgetDialog = false },
+                    containerColor = MaterialTheme.colorScheme.surface,
+                    title = { Text("Custom Short-Form Budget") },
+                    text = {
+                        OutlinedTextField(
+                            value = customInput,
+                            onValueChange = { v ->
+                                if (v.length <= 3 && v.all { it.isDigit() }) customInput = v
+                            },
+                            label = { Text("Minutes per day (0\u2013180)") },
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    },
+                    confirmButton = {
+                        Button(
+                            onClick = {
+                                if (parsed != null) onSelectBudget(parsed.coerceIn(0, 180))
+                                showCustomBudgetDialog = false
+                            },
+                            enabled = parsed != null && parsed in 0..180
+                        ) {
+                            Text("Save")
+                        }
+                    },
+                    dismissButton = {
+                        TextButton(onClick = { showCustomBudgetDialog = false }) {
+                            Text("Cancel")
+                        }
+                    }
+                )
             }
         }
     }
@@ -599,6 +684,136 @@ internal fun WarningBanner(
 }
 
 @Composable
+internal fun ProtectionStatusPill(
+    status: ProtectionStatus,
+    onClick: () -> Unit
+) {
+    val targetColor = when (status) {
+        ProtectionStatus.ACTIVE -> MaterialTheme.colorScheme.primary
+        ProtectionStatus.NEEDS_ATTENTION -> MaterialTheme.colorScheme.secondary
+        ProtectionStatus.INACTIVE -> MaterialTheme.colorScheme.error
+    }
+    val accentColor by animateColorAsState(
+        targetValue = targetColor,
+        animationSpec = tween(durationMillis = 250),
+        label = "protectionPillColor"
+    )
+    val label = when (status) {
+        ProtectionStatus.ACTIVE -> "Active"
+        ProtectionStatus.NEEDS_ATTENTION -> "Needs attention"
+        ProtectionStatus.INACTIVE -> "Inactive"
+    }
+
+    Surface(
+        onClick = onClick,
+        shape = CircleShape,
+        color = accentColor.copy(alpha = 0.14f),
+        border = BorderStroke(1.dp, accentColor.copy(alpha = 0.45f)),
+        modifier = Modifier
+            .heightIn(min = 44.dp)
+            .semantics {
+                contentDescription = "Protection status: $label"
+            }
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(7.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(8.dp)
+                    .clip(CircleShape)
+                    .background(accentColor)
+            )
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelLarge,
+                color = accentColor
+            )
+        }
+    }
+}
+
+@Composable
+internal fun MonthlyHeatmapCard(
+    monthlyHeatmapMillis: Map<String, Long>
+) {
+    if (monthlyHeatmapMillis.isEmpty()) return
+    val entries = remember(monthlyHeatmapMillis) { monthlyHeatmapMillis.entries.toList() }
+    var selectedKey by remember(entries.size) { mutableStateOf(entries.last().key) }
+    val maxMillis = entries.maxOfOrNull { it.value }?.coerceAtLeast(60_000L) ?: 60_000L
+    val selectedMillis = monthlyHeatmapMillis[selectedKey] ?: 0L
+
+    AnchorCard {
+        Column(
+            modifier = Modifier.padding(20.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "30-DAY HEATMAP",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Text(
+                    text = "$selectedKey \u2022 ${formatDurationMinutes((selectedMillis / 60_000L).toInt())}",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.primary
+                )
+            }
+
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                entries.chunked(7).forEach { week ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        week.forEach { (dateKey, millis) ->
+                            val intensity = if (millis <= 0L) 0f else (millis.toFloat() / maxMillis.toFloat()).coerceIn(0.18f, 1f)
+                            val isSelected = dateKey == selectedKey
+                            val cellColor = if (millis <= 0L) {
+                                MaterialTheme.colorScheme.surfaceVariant
+                            } else {
+                                MaterialTheme.colorScheme.primary.copy(alpha = intensity)
+                            }
+
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(26.dp)
+                                    .clip(MaterialTheme.shapes.extraSmall)
+                                    .background(cellColor)
+                                    .clickable { selectedKey = dateKey }
+                                    .semantics {
+                                        contentDescription = "$dateKey: ${(millis / 60_000L)} minutes"
+                                    }
+                            ) {
+                                if (isSelected) {
+                                    Surface(
+                                        color = androidx.compose.ui.graphics.Color.Transparent,
+                                        border = BorderStroke(1.5.dp, MaterialTheme.colorScheme.onSurface),
+                                        shape = MaterialTheme.shapes.extraSmall,
+                                        modifier = Modifier.matchParentSize()
+                                    ) {}
+                                }
+                            }
+                        }
+                        repeat(7 - week.size) {
+                            Spacer(modifier = Modifier.weight(1f))
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
 internal fun GuardStatusPill(
     active: Boolean,
     onToggle: () -> Unit
@@ -646,10 +861,17 @@ internal fun GuardStatusPill(
 internal fun AppUsageInsightRow(
     app: AppUsageSummary,
     maxMinutes: Int,
+    totalTrackedMillis: Long,
     ruleMode: AppRuleMode,
-    dailyLimitMinutes: Int = 0
+    dailyLimitMinutes: Int = 0,
+    onClick: () -> Unit = {}
 ) {
     val ratio = if (maxMinutes <= 0) 0f else (app.foregroundMinutes.toFloat() / maxMinutes.toFloat()).coerceIn(0.06f, 1f)
+    val sharePct = if (totalTrackedMillis > 0L) {
+        ((app.foregroundMillis.toDouble() / totalTrackedMillis.toDouble()) * 100.0).toInt().coerceIn(0, 100)
+    } else {
+        0
+    }
     val barColor = if (app.foregroundMinutes >= 60) {
         MaterialTheme.colorScheme.error
     } else {
@@ -659,6 +881,7 @@ internal fun AppUsageInsightRow(
     Column(
         modifier = Modifier
             .fillMaxWidth()
+            .clickable(onClick = onClick)
             .padding(horizontal = 18.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
@@ -705,7 +928,7 @@ internal fun AppUsageInsightRow(
                 }
             }
             Text(
-                text = "${app.foregroundMinutes}m",
+                text = if (sharePct > 0) "${app.foregroundMinutes}m \u2022 $sharePct%" else "${app.foregroundMinutes}m",
                 style = MaterialTheme.typography.labelLarge,
                 color = if (app.foregroundMinutes >= 60) {
                     MaterialTheme.colorScheme.error

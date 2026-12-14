@@ -10,28 +10,43 @@ import com.anchor.focus.core.permissions.PermissionHealthState
 import com.anchor.focus.core.security.PinThrottlePolicy
 import com.anchor.focus.core.security.SafetyGuard
 import com.anchor.focus.data.local.AppRuleEntity
+import com.anchor.focus.data.local.CompletedFocusSessionEntity
 import com.anchor.focus.data.local.InterventionLogEntity
+import com.anchor.focus.data.local.PersonalDataExporter
+import com.anchor.focus.data.preferences.ActiveFocusState
 import com.anchor.focus.data.preferences.AnchorSettings
 import com.anchor.focus.data.reclaim.ReclaimCalculator
 import com.anchor.focus.data.usage.AppUsageSummary
 import com.anchor.focus.service.AnchorMonitorService
+import com.anchor.focus.service.FocusEngineHelper
+import com.anchor.focus.service.FocusMode
 import com.anchor.focus.service.LiveMonitorState
 import com.anchor.focus.service.MonitorStateHolder
 import com.anchor.focus.ui.theme.ThemeMode
-import java.time.LocalDate
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import java.time.LocalDate
 
 enum class AppRuleMode {
     OFF,
     TIME_BOX,
     DAILY_LIMIT,
     BLOCKED
+}
+
+enum class ProtectionStatus {
+    ACTIVE,
+    NEEDS_ATTENTION,
+    INACTIVE
 }
 
 @Immutable
@@ -42,6 +57,7 @@ sealed interface ProtectedAction {
     data object DisableNoScroll : ProtectedAction
     data object DisableWholeTikTok : ProtectedAction
     data object UpdatePin : ProtectedAction
+    data class PauseProtection(val minutes: Int) : ProtectedAction
     data class ChangeShortFormLimit(val minutes: Int) : ProtectedAction
     data class RelaxAppRule(
         val app: AppUsageSummary,
@@ -59,15 +75,34 @@ data class DashboardUiState(
     val distractingApps: List<AppUsageSummary> = emptyList(),
     val allLaunchableApps: List<AppUsageSummary> = emptyList(),
     val appRulesByPackage: Map<String, AppRuleEntity> = emptyMap(),
+    val totalOpensToday: Int = 0,
     val reclaimOverview: ReclaimCalculator.ReclaimOverview = ReclaimCalculator.ReclaimOverview(0L, 0, 30, 0f, null, null),
     val todayInterventions: List<InterventionLogEntity> = emptyList(),
+    val allInterventions: List<InterventionLogEntity> = emptyList(),
     val weeklyStats: List<ReclaimCalculator.DailyStats> = emptyList(),
+    val monthlyHeatmapMillis: Map<String, Long> = emptyMap(),
+    val completedFocusToday: List<CompletedFocusSessionEntity> = emptyList(),
+    val focusHistory: List<CompletedFocusSessionEntity> = emptyList(),
+    val focusRemainingSeconds: Int = 0,
+    val lastCompletedFocus: CompletedFocusSessionEntity? = null,
+    val showRealityCheckOverride: Boolean = false,
+    val exportedJson: String? = null,
     val circuitBreakerTripped: Boolean = false,
     val pinFeedback: String? = null,
     val pendingProtectedAction: ProtectedAction? = null,
     val pinVerifyError: String? = null,
     val showPinSetupDialog: Boolean = false
-)
+) {
+    val protectionStatus: ProtectionStatus
+        get() = when {
+            !settings.masterProtectionEnabled ||
+                settings.isProtectionPausedNow() ||
+                circuitBreakerTripped ||
+                !permissions.accessibilityEnabled -> ProtectionStatus.INACTIVE
+            !permissions.allCoreGranted || !monitorState.foregroundServiceRunning -> ProtectionStatus.NEEDS_ATTENTION
+            else -> ProtectionStatus.ACTIVE
+        }
+}
 
 class MainScreenViewModel(application: Application) : AndroidViewModel(application) {
 
@@ -81,14 +116,21 @@ class MainScreenViewModel(application: Application) : AndroidViewModel(applicati
     private val _distractingApps = MutableStateFlow<List<AppUsageSummary>>(emptyList())
     private val _allLaunchableApps = MutableStateFlow<List<AppUsageSummary>>(emptyList())
     private val _todayTotalMillis = MutableStateFlow(0L)
+    private val _todayTotalOpens = MutableStateFlow(0)
     private val _circuitTripped = MutableStateFlow(SafetyGuard.isCircuitBreakerTripped(app))
     private val _pinFeedback = MutableStateFlow<String?>(null)
     private val _pendingAction = MutableStateFlow<ProtectedAction?>(null)
     private val _pinVerifyError = MutableStateFlow<String?>(null)
     private val _showPinSetup = MutableStateFlow(false)
+    private val _focusRemainingSeconds = MutableStateFlow(0)
+    private val _lastCompletedFocus = MutableStateFlow<CompletedFocusSessionEntity?>(null)
+    private val _showRealityCheckOverride = MutableStateFlow(false)
+    private val _exportedJson = MutableStateFlow<String?>(null)
+
+    private var focusTickerJob: Job? = null
 
     private val todayKey: String get() = LocalDate.now().toString()
-    private val weekStartKey: String get() = LocalDate.now().minusDays(6).toString()
+    private val monthStartKey: String get() = LocalDate.now().minusDays(29).toString()
 
     private val baseStateFlow = combine(
         preferences.settingsFlow,
@@ -106,12 +148,14 @@ class MainScreenViewModel(application: Application) : AndroidViewModel(applicati
         )
     }
 
-    private val reclaimDataFlow = combine(
+    private val historyFlow = combine(
         _todayTotalMillis,
-        dao.observeUsageBetween(weekStartKey, todayKey),
-        dao.observeInterventionsBetween(weekStartKey, todayKey)
-    ) { todayLiveMillis, weekUsage, weekInterventions ->
-        Triple(todayLiveMillis, weekUsage, weekInterventions)
+        _todayTotalOpens,
+        dao.observeUsageBetween(monthStartKey, todayKey),
+        dao.observeInterventionsBetween(monthStartKey, todayKey),
+        dao.observeAllCompletedFocusSessions()
+    ) { todayLiveMillis, todayOpens, monthUsage, monthInterventions, focusSessions ->
+        HistorySnapshot(todayLiveMillis, todayOpens, monthUsage, monthInterventions, focusSessions)
     }
 
     private val appCatalogFlow = combine(_distractingApps, _allLaunchableApps) { distracting, all ->
@@ -128,28 +172,42 @@ class MainScreenViewModel(application: Application) : AndroidViewModel(applicati
         UiExtras(tripped, pinFeedback, pendingAction, verifyError, showPinSetup)
     }
 
+    private val focusUiFlow = combine(
+        _focusRemainingSeconds,
+        _lastCompletedFocus,
+        _showRealityCheckOverride,
+        _exportedJson
+    ) { remaining, completed, realityOverride, exported ->
+        FocusAndModalExtras(remaining, completed, realityOverride, exported)
+    }
+
     val uiState: StateFlow<DashboardUiState> = combine(
         baseStateFlow,
         appCatalogFlow,
-        reclaimDataFlow,
-        uiExtrasFlow
-    ) { base, catalog, reclaimData, extras ->
+        historyFlow,
+        uiExtrasFlow,
+        focusUiFlow
+    ) { base, catalog, history, extras, focusModal ->
         val today = todayKey
-        val (todayLiveMillis, weekUsage, weekInterventions) = reclaimData
-        val usageByDate = weekUsage.groupBy { it.dateKey }
-        val interventionsByDate = weekInterventions.groupBy { it.dateKey }
+        val usageByDate = history.monthUsage.groupBy { it.dateKey }
+        val interventionsByDate = history.monthInterventions.groupBy { it.dateKey }
+        val focusByDate = history.focusSessions.groupBy { it.dateKey }
 
         val dailyList = (6 downTo 0).map { offset ->
             val key = LocalDate.now().minusDays(offset.toLong()).toString()
             val dayLogs = usageByDate[key].orEmpty()
             val dayInterventions = interventionsByDate[key].orEmpty()
-            val actualMs = if (key == today && todayLiveMillis > 0L) {
-                todayLiveMillis
+            val dayFocus = focusByDate[key].orEmpty()
+
+            val actualMs = if (key == today && history.todayLiveMillis > 0L) {
+                history.todayLiveMillis
             } else {
                 dayLogs.sumOf { it.foregroundMillis }
             }
             val nightMs = dayLogs.sumOf { it.nightForegroundMillis }
-            val reclaimedSecs = dayInterventions.sumOf { it.estimatedSavedSeconds }
+            val reclaimedSecs = dayInterventions.sumOf { it.estimatedSavedSeconds } +
+                dayFocus.sumOf { it.estimatedReclaimedSeconds }
+
             ReclaimCalculator.DailyStats(
                 dateKey = key,
                 actualScreenTimeMillis = actualMs,
@@ -158,6 +216,16 @@ class MainScreenViewModel(application: Application) : AndroidViewModel(applicati
                 interventionCount = dayInterventions.size,
                 leftCount = dayInterventions.count { it.userLeft }
             )
+        }
+
+        val monthlyHeatmap = (29 downTo 0).associate { offset ->
+            val key = LocalDate.now().minusDays(offset.toLong()).toString()
+            val ms = if (key == today && history.todayLiveMillis > 0L) {
+                history.todayLiveMillis
+            } else {
+                usageByDate[key].orEmpty().sumOf { it.foregroundMillis }
+            }
+            key to ms
         }
 
         val todayStats = dailyList.last()
@@ -172,9 +240,18 @@ class MainScreenViewModel(application: Application) : AndroidViewModel(applicati
         base.copy(
             distractingApps = catalog.first,
             allLaunchableApps = catalog.second,
+            totalOpensToday = history.todayOpens,
             reclaimOverview = overview,
-            todayInterventions = interventionsByDate[today].orEmpty().take(5),
+            todayInterventions = interventionsByDate[today].orEmpty().take(6),
+            allInterventions = history.monthInterventions,
             weeklyStats = dailyList,
+            monthlyHeatmapMillis = monthlyHeatmap,
+            completedFocusToday = focusByDate[today].orEmpty(),
+            focusHistory = history.focusSessions,
+            focusRemainingSeconds = focusModal.remainingSeconds,
+            lastCompletedFocus = focusModal.lastCompleted,
+            showRealityCheckOverride = focusModal.realityOverride,
+            exportedJson = focusModal.exportedJson,
             circuitBreakerTripped = extras.circuitTripped,
             pinFeedback = extras.pinFeedback,
             pendingProtectedAction = extras.pendingAction,
@@ -189,6 +266,41 @@ class MainScreenViewModel(application: Application) : AndroidViewModel(applicati
 
     init {
         refreshHealthAndUsage()
+        observeActiveFocusTicker()
+    }
+
+    private fun observeActiveFocusTicker() {
+        viewModelScope.launch {
+            preferences.settingsFlow.collect { settings ->
+                val active = settings.activeFocusState
+                if (active == null) {
+                    focusTickerJob?.cancel()
+                    _focusRemainingSeconds.value = 0
+                } else {
+                    _focusRemainingSeconds.value = FocusEngineHelper.remainingSeconds(active, System.currentTimeMillis())
+                    if (focusTickerJob == null || focusTickerJob?.isActive == false) {
+                        startFocusCountdownLoop()
+                    }
+                }
+            }
+        }
+    }
+
+    private fun startFocusCountdownLoop() {
+        focusTickerJob?.cancel()
+        focusTickerJob = viewModelScope.launch {
+            while (isActive) {
+                val active = uiState.value.settings.activeFocusState ?: break
+                val now = System.currentTimeMillis()
+                val rem = FocusEngineHelper.remainingSeconds(active, now)
+                _focusRemainingSeconds.value = rem
+                if (!active.isPaused && rem <= 0) {
+                    completeActiveFocusSession(completed = true, nowMillis = now)
+                    break
+                }
+                delay(1_000L)
+            }
+        }
     }
 
     fun refreshHealthAndUsage() {
@@ -203,6 +315,7 @@ class MainScreenViewModel(application: Application) : AndroidViewModel(applicati
                 emptyMap()
             }
             _todayTotalMillis.value = statsByPkg.values.sumOf { it.foregroundMillis }
+            _todayTotalOpens.value = statsByPkg.values.sumOf { it.openCount }
             if (currentPermissions.usageAccessGranted) {
                 usageStatsHelper.syncTodayUsageLogs(dao, statsByPkg)
             }
@@ -225,9 +338,128 @@ class MainScreenViewModel(application: Application) : AndroidViewModel(applicati
         }
     }
 
+    // --- Reality Check ---
+    fun completeRealityCheck(goalMinutes: Int, unit: ReclaimCalculator.ComparisonUnit, shortFormLimitMinutes: Int) {
+        viewModelScope.launch {
+            preferences.setDailyReclaimGoalMinutes(goalMinutes)
+            preferences.setComparisonUnit(unit)
+            preferences.setShortFormDailyLimitMinutes(shortFormLimitMinutes)
+            preferences.setHasCompletedRealityCheck(true)
+            _showRealityCheckOverride.value = false
+        }
+    }
+
+    fun replayRealityCheck() {
+        _showRealityCheckOverride.value = true
+    }
+
+    fun dismissRealityCheckReplay() {
+        _showRealityCheckOverride.value = false
+    }
+
+    // --- Focus Timer Engine ---
+    fun startFocusSession(mode: FocusMode, durationMinutes: Int, restrictedPackages: Set<String>) {
+        val mins = durationMinutes.coerceIn(1, 180)
+        val now = System.currentTimeMillis()
+        val state = ActiveFocusState(
+            mode = mode,
+            plannedMinutes = mins,
+            startedAtMillis = now,
+            endAtMillis = now + mins * 60_000L,
+            isPaused = false,
+            pausedRemainingSeconds = mins * 60,
+            restrictedPackages = if (mode.restrictsApps) restrictedPackages else emptySet()
+        )
+        _lastCompletedFocus.value = null
+        viewModelScope.launch {
+            preferences.saveActiveFocusState(state)
+            _focusRemainingSeconds.value = mins * 60
+        }
+    }
+
+    fun togglePauseFocusSession() {
+        val current = uiState.value.settings.activeFocusState ?: return
+        val now = System.currentTimeMillis()
+        val updated = if (current.isPaused) {
+            current.copy(
+                isPaused = false,
+                endAtMillis = now + current.pausedRemainingSeconds * 1_000L
+            )
+        } else {
+            val rem = FocusEngineHelper.remainingSeconds(current, now)
+            current.copy(
+                isPaused = true,
+                pausedRemainingSeconds = rem
+            )
+        }
+        viewModelScope.launch {
+            preferences.saveActiveFocusState(updated)
+        }
+    }
+
+    fun endFocusSessionEarly() {
+        viewModelScope.launch {
+            completeActiveFocusSession(completed = false, nowMillis = System.currentTimeMillis())
+        }
+    }
+
+    private suspend fun completeActiveFocusSession(completed: Boolean, nowMillis: Long) {
+        val active = uiState.value.settings.activeFocusState ?: return
+        preferences.saveActiveFocusState(null)
+        val actualSecs = FocusEngineHelper.elapsedSeconds(active, nowMillis)
+        val reclaimedSecs = FocusEngineHelper.conservativeFocusReclaimSeconds(actualSecs, completed)
+        val entity = CompletedFocusSessionEntity(
+            dateKey = LocalDate.now().toString(),
+            startMillis = active.startedAtMillis,
+            endMillis = nowMillis,
+            plannedMinutes = active.plannedMinutes,
+            actualSeconds = actualSecs,
+            modeName = active.mode.name,
+            completed = completed,
+            estimatedReclaimedSeconds = reclaimedSecs
+        )
+        val rowId = dao.insertCompletedFocusSession(entity)
+        _lastCompletedFocus.value = entity.copy(id = rowId)
+    }
+
+    fun saveFocusReflection(sessionId: Long, reflection: String) {
+        val trimmed = reflection.trim()
+        val current = _lastCompletedFocus.value
+        if (current != null && current.id == sessionId) {
+            val updated = current.copy(reflection = trimmed)
+            viewModelScope.launch(Dispatchers.IO) {
+                dao.insertCompletedFocusSession(updated)
+                _lastCompletedFocus.value = null
+            }
+        } else {
+            _lastCompletedFocus.value = null
+        }
+    }
+
+    fun dismissCompletedFocus() {
+        _lastCompletedFocus.value = null
+    }
+
+    // --- Protection & Rules ---
     fun resetCircuitBreaker() {
         SafetyGuard.resetCircuitBreaker(app)
         _circuitTripped.value = false
+    }
+
+    fun pauseProtectionForMinutes(minutes: Int) {
+        if (uiState.value.settings.strictModeEnabled) {
+            requestPinFor(ProtectedAction.PauseProtection(minutes))
+            return
+        }
+        viewModelScope.launch {
+            preferences.triggerEmergencyPause(minutes * 60_000L)
+        }
+    }
+
+    fun resumeProtectionNow() {
+        viewModelScope.launch {
+            preferences.clearEmergencyPause()
+        }
     }
 
     fun toggleMasterProtection(enabled: Boolean) {
@@ -372,33 +604,64 @@ class MainScreenViewModel(application: Application) : AndroidViewModel(applicati
                 ProtectedAction.DisableNoScroll -> preferences.setNoScrollEnabled(false)
                 ProtectedAction.DisableWholeTikTok -> preferences.setBlockWholeTikTokEnabled(false)
                 ProtectedAction.UpdatePin -> _showPinSetup.value = true
+                is ProtectedAction.PauseProtection -> preferences.triggerEmergencyPause(action.minutes * 60_000L)
                 is ProtectedAction.ChangeShortFormLimit -> preferences.setShortFormDailyLimitMinutes(action.minutes)
                 is ProtectedAction.RelaxAppRule -> applyAppRuleConfig(action.app, action.targetMode, action.dailyLimitMinutes)
             }
         }
     }
 
-    fun setDarkTheme(enabled: Boolean) {
-        viewModelScope.launch {
-            preferences.setDarkTheme(enabled)
-        }
-    }
-
     fun setThemeMode(mode: ThemeMode) {
-        viewModelScope.launch {
-            preferences.setThemeMode(mode)
-        }
+        viewModelScope.launch { preferences.setThemeMode(mode) }
     }
 
     fun setDailyReclaimGoalMinutes(minutes: Int) {
-        viewModelScope.launch {
-            preferences.setDailyReclaimGoalMinutes(minutes)
-        }
+        viewModelScope.launch { preferences.setDailyReclaimGoalMinutes(minutes) }
     }
 
     fun setComparisonUnit(unit: ReclaimCalculator.ComparisonUnit) {
-        viewModelScope.launch {
-            preferences.setComparisonUnit(unit)
+        viewModelScope.launch { preferences.setComparisonUnit(unit) }
+    }
+
+    // --- Privacy ---
+    fun clearUsageHistory() {
+        viewModelScope.launch(Dispatchers.IO) {
+            dao.clearAllUsageLogs()
+            dao.clearAllInterventions()
+            dao.clearAllFocusHistory()
+            refreshHealthAndUsage()
+        }
+    }
+
+    fun exportPersonalData() {
+        viewModelScope.launch(Dispatchers.IO) {
+            val state = uiState.value
+            val rules = dao.observeAllRules().first()
+            val usage = dao.observeAllUsageLogs().first()
+            val interventions = dao.observeAllInterventions().first()
+            val focus = dao.observeAllCompletedFocusSessions().first()
+            _exportedJson.value = PersonalDataExporter.buildExportJson(
+                settings = state.settings,
+                rules = rules,
+                usageLogs = usage,
+                interventions = interventions,
+                focusSessions = focus
+            )
+        }
+    }
+
+    fun clearExportedJson() {
+        _exportedJson.value = null
+    }
+
+    fun resetAnchor() {
+        viewModelScope.launch(Dispatchers.IO) {
+            dao.clearAllRules()
+            dao.clearAllUsageLogs()
+            dao.clearAllInterventions()
+            dao.clearAllFocusHistory()
+            preferences.resetAllPreferences()
+            refreshHealthAndUsage()
         }
     }
 
@@ -430,6 +693,21 @@ class MainScreenViewModel(application: Application) : AndroidViewModel(applicati
             }
         }
     }
+
+    private data class HistorySnapshot(
+        val todayLiveMillis: Long,
+        val todayOpens: Int,
+        val monthUsage: List<com.anchor.focus.data.local.UsageLogEntity>,
+        val monthInterventions: List<InterventionLogEntity>,
+        val focusSessions: List<CompletedFocusSessionEntity>
+    )
+
+    private data class FocusAndModalExtras(
+        val remainingSeconds: Int,
+        val lastCompleted: CompletedFocusSessionEntity?,
+        val realityOverride: Boolean,
+        val exportedJson: String?
+    )
 
     private data class UiExtras(
         val circuitTripped: Boolean,
