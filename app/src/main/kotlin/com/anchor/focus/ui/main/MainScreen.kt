@@ -36,8 +36,10 @@ import androidx.compose.material.icons.rounded.Notifications
 import androidx.compose.material.icons.rounded.QueryStats
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -74,9 +76,14 @@ import androidx.navigation3.runtime.NavKey
 import com.anchor.focus.core.permissions.PermissionHealthChecker
 import com.anchor.focus.core.permissions.PermissionHealthState
 import com.anchor.focus.data.preferences.AnchorSettings
+import com.anchor.focus.data.reclaim.ReclaimCalculator
 import com.anchor.focus.data.usage.AppUsageSummary
 import com.anchor.focus.service.LiveMonitorState
 import com.anchor.focus.ui.theme.AnchorTheme
+import com.anchor.focus.ui.theme.ThemeMode
+import java.time.LocalDate
+import java.time.format.DateTimeFormatter
+import java.util.Locale
 
 private enum class AnchorTab(val label: String, val icon: ImageVector) {
     TODAY("Today", Icons.Rounded.Home),
@@ -128,7 +135,9 @@ fun MainScreen(
                 notificationLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
             }
         },
-        onSetDarkTheme = viewModel::setDarkTheme,
+        onSetThemeMode = viewModel::setThemeMode,
+        onSetReclaimGoal = viewModel::setDailyReclaimGoalMinutes,
+        onSetComparisonUnit = viewModel::setComparisonUnit,
         onToggleInspector = viewModel::toggleNodeInspector
     )
 
@@ -200,7 +209,9 @@ private fun MainScreenContent(
     onGrantAccessibility: () -> Unit,
     onGrantBattery: () -> Unit,
     onGrantNotifications: () -> Unit,
-    onSetDarkTheme: (Boolean) -> Unit,
+    onSetThemeMode: (ThemeMode) -> Unit,
+    onSetReclaimGoal: (Int) -> Unit,
+    onSetComparisonUnit: (ReclaimCalculator.ComparisonUnit) -> Unit,
     onToggleInspector: (Boolean) -> Unit
 ) {
     Scaffold(
@@ -281,7 +292,9 @@ private fun MainScreenContent(
                         onGrantAccessibility = onGrantAccessibility,
                         onGrantBattery = onGrantBattery,
                         onGrantNotifications = onGrantNotifications,
-                        onSetDarkTheme = onSetDarkTheme,
+                        onSetThemeMode = onSetThemeMode,
+                        onSetReclaimGoal = onSetReclaimGoal,
+                        onSetComparisonUnit = onSetComparisonUnit,
                         onToggleInspector = onToggleInspector
                     )
                 }
@@ -304,6 +317,11 @@ private fun TodayTab(
     onOpenSystemTab: () -> Unit
 ) {
     val guardActive = uiState.settings.masterProtectionEnabled && uiState.monitorState.foregroundServiceRunning
+    var showMethodologyDialog by remember { mutableStateOf(false) }
+    val todayLabel = remember {
+        LocalDate.now().format(DateTimeFormatter.ofPattern("EEEE, MMM d", Locale.getDefault()))
+    }
+    val todayNightMillis = uiState.weeklyStats.lastOrNull()?.nightScreenTimeMillis ?: 0L
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -323,7 +341,7 @@ private fun TodayTab(
                         color = MaterialTheme.colorScheme.onBackground
                     )
                     Text(
-                        text = if (guardActive) "Mindful shield enabled" else "Tap pill to resume shield",
+                        text = todayLabel,
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -356,6 +374,23 @@ private fun TodayTab(
                     onAction = onOpenSystemTab
                 )
             }
+        }
+
+        item(key = "reclaim_orb") {
+            ReclaimedTimeOrbCard(
+                overview = uiState.reclaimOverview,
+                comparisonUnit = uiState.settings.comparisonUnit,
+                onShowMethodology = { showMethodologyDialog = true }
+            )
+        }
+
+        item(key = "screen_time_summary") {
+            ScreenTimeSummaryCard(
+                usageAccessGranted = uiState.permissions.usageAccessGranted,
+                overview = uiState.reclaimOverview,
+                nightMillis = todayNightMillis,
+                onOpenSystemTab = onOpenSystemTab
+            )
         }
 
         item(key = "hero_budget") {
@@ -450,6 +485,45 @@ private fun TodayTab(
                 }
             }
         }
+
+        item(key = "weekly_chart") {
+            WeeklyReclaimChartCard(weeklyStats = uiState.weeklyStats)
+        }
+
+        item(key = "anchor_activity") {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text(
+                    text = "Anchor Activity",
+                    style = MaterialTheme.typography.titleLarge,
+                    color = MaterialTheme.colorScheme.onBackground
+                )
+                AnchorActivityCard(interventions = uiState.todayInterventions)
+            }
+        }
+    }
+
+    if (showMethodologyDialog) {
+        AlertDialog(
+            onDismissRequest = { showMethodologyDialog = false },
+            containerColor = MaterialTheme.colorScheme.surface,
+            title = { Text("How Reclaim Is Estimated") },
+            text = {
+                Text(
+                    text = "Reclaimed time is a conservative estimate, not a measured screen-time deduction.\n\n" +
+                        "\u2022 Stepping back from a BePresent prompt adds +5m.\n" +
+                        "\u2022 Stepping back from a NoScroll boundary adds +7m.\n" +
+                        "\u2022 Continuing into an app adds 0m.\n\n" +
+                        "Actual screen time is tracked separately from Android Usage Events.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = { showMethodologyDialog = false }) {
+                    Text("Got it", color = MaterialTheme.colorScheme.primary)
+                }
+            }
+        )
     }
 }
 
@@ -651,7 +725,9 @@ private fun SystemTab(
     onGrantAccessibility: () -> Unit,
     onGrantBattery: () -> Unit,
     onGrantNotifications: () -> Unit,
-    onSetDarkTheme: (Boolean) -> Unit,
+    onSetThemeMode: (ThemeMode) -> Unit,
+    onSetReclaimGoal: (Int) -> Unit,
+    onSetComparisonUnit: (ReclaimCalculator.ComparisonUnit) -> Unit,
     onToggleInspector: (Boolean) -> Unit
 ) {
     var advancedExpanded by rememberSaveable { mutableStateOf(false) }
@@ -728,8 +804,77 @@ private fun SystemTab(
             }
         }
 
+        item(key = "reclaim_preferences_card") {
+            AnchorCard {
+                Column(
+                    modifier = Modifier.padding(18.dp),
+                    verticalArrangement = Arrangement.spacedBy(14.dp)
+                ) {
+                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(
+                            text = "Daily Reclaim Goal",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Text(
+                            text = "Target minutes of intentional time returned per day",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        listOf(15, 30, 45, 60).forEach { mins ->
+                            val selected = uiState.settings.dailyReclaimGoalMinutes == mins
+                            FilterChip(
+                                selected = selected,
+                                onClick = { onSetReclaimGoal(mins) },
+                                label = { Text("${mins}m") },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .heightIn(min = 44.dp)
+                            )
+                        }
+                    }
+
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
+
+                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(
+                            text = "Comparison Unit",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Text(
+                            text = "Used on the Today Reclaim Orb",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        ReclaimCalculator.ComparisonUnit.entries.forEach { unit ->
+                            val selected = uiState.settings.comparisonUnit == unit
+                            FilterChip(
+                                selected = selected,
+                                onClick = { onSetComparisonUnit(unit) },
+                                label = { Text(unit.label) },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .heightIn(min = 44.dp)
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
         item(key = "appearance_card") {
-            val isDark = uiState.settings.darkTheme
+            val currentMode = uiState.settings.themeMode
             AnchorCard {
                 Column(
                     modifier = Modifier.padding(18.dp),
@@ -742,7 +887,11 @@ private fun SystemTab(
                             color = MaterialTheme.colorScheme.onSurface
                         )
                         Text(
-                            text = if (isDark) "Obsidian dark mode" else "Calm paper light mode",
+                            text = when (currentMode) {
+                                ThemeMode.SYSTEM -> "Follows device theme"
+                                ThemeMode.LIGHT -> "Warm Ivory light mode"
+                                ThemeMode.DARK -> "Deep Charcoal dark mode"
+                            },
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -751,62 +900,16 @@ private fun SystemTab(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        listOf(
-                            true to Pair("Dark", Icons.Rounded.DarkMode),
-                            false to Pair("Light", Icons.Rounded.LightMode)
-                        ).forEach { (darkOption, labelAndIcon) ->
-                            val (label, icon) = labelAndIcon
-                            val selected = isDark == darkOption
-                            Surface(
-                                onClick = { onSetDarkTheme(darkOption) },
-                                shape = MaterialTheme.shapes.medium,
-                                color = if (selected) {
-                                    MaterialTheme.colorScheme.primary.copy(alpha = 0.16f)
-                                } else {
-                                    MaterialTheme.colorScheme.surfaceVariant
-                                },
-                                border = androidx.compose.foundation.BorderStroke(
-                                    1.dp,
-                                    if (selected) {
-                                        MaterialTheme.colorScheme.primary.copy(alpha = 0.6f)
-                                    } else {
-                                        MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
-                                    }
-                                ),
+                        ThemeMode.entries.forEach { mode ->
+                            val selected = currentMode == mode
+                            FilterChip(
+                                selected = selected,
+                                onClick = { onSetThemeMode(mode) },
+                                label = { Text(mode.label) },
                                 modifier = Modifier
                                     .weight(1f)
                                     .heightIn(min = 48.dp)
-                                    .semantics {
-                                        stateDescription = if (selected) "Selected" else "Not selected"
-                                    }
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                                    horizontalArrangement = Arrangement.Center,
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Icon(
-                                        imageVector = icon,
-                                        contentDescription = null,
-                                        tint = if (selected) {
-                                            MaterialTheme.colorScheme.primary
-                                        } else {
-                                            MaterialTheme.colorScheme.onSurfaceVariant
-                                        },
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                    Text(
-                                        text = label,
-                                        style = MaterialTheme.typography.labelLarge,
-                                        color = if (selected) {
-                                            MaterialTheme.colorScheme.primary
-                                        } else {
-                                            MaterialTheme.colorScheme.onSurfaceVariant
-                                        },
-                                        modifier = Modifier.padding(start = 8.dp)
-                                    )
-                                }
-                            }
+                            )
                         }
                     }
                 }
@@ -961,7 +1064,9 @@ private fun MainScreenDarkPreview() {
             onGrantAccessibility = {},
             onGrantBattery = {},
             onGrantNotifications = {},
-            onSetDarkTheme = {},
+            onSetThemeMode = {},
+            onSetReclaimGoal = {},
+            onSetComparisonUnit = {},
             onToggleInspector = {}
         )
     }
@@ -989,7 +1094,9 @@ private fun MainScreenLightPreview() {
             onGrantAccessibility = {},
             onGrantBattery = {},
             onGrantNotifications = {},
-            onSetDarkTheme = {},
+            onSetThemeMode = {},
+            onSetReclaimGoal = {},
+            onSetComparisonUnit = {},
             onToggleInspector = {}
         )
     }

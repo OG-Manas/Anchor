@@ -6,21 +6,22 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import com.anchor.focus.core.permissions.PermissionHealthChecker
+import com.anchor.focus.data.local.AnchorDao
+import com.anchor.focus.data.local.UsageLogEntity
+import java.time.LocalDate
 import java.util.Calendar
 
 data class AppUsageSummary(
     val packageName: String,
     val appName: String,
     val foregroundMinutes: Int,
-    val foregroundMillis: Long
+    val foregroundMillis: Long,
+    val openCount: Int = 0
 )
 
 class UsageStatsHelper(private val context: Context) {
 
-    /**
-     * Returns today's foreground millis per package from local midnight to now.
-     */
-    fun getTodayUsageMillisByPackage(): Map<String, Long> {
+    fun getTodayUsageStatsByPackage(): Map<String, UsageSessionAggregator.PackageUsageStats> {
         if (!PermissionHealthChecker.hasUsageStatsPermission(context)) return emptyMap()
 
         val usageStatsManager =
@@ -58,7 +59,7 @@ class UsageStatsHelper(private val context: Context) {
             }
         }
 
-        return UsageSessionAggregator.computeForegroundMillisByPackage(
+        return UsageSessionAggregator.computeUsageStatsByPackage(
             events = rawEvents,
             startOfDayMillis = startOfDay,
             nowMillis = now,
@@ -66,37 +67,64 @@ class UsageStatsHelper(private val context: Context) {
         )
     }
 
+    fun getTodayUsageMillisByPackage(): Map<String, Long> {
+        return getTodayUsageStatsByPackage().mapValues { it.value.foregroundMillis }
+    }
+
     /**
-     * Uses UsageEvents from local midnight to now via [UsageSessionAggregator] for today's top apps.
+     * Persists today's actual usage (foreground millis, open counts, night-time usage) into [UsageLogEntity].
      */
+    suspend fun syncTodayUsageLogs(
+        dao: AnchorDao,
+        statsByPkg: Map<String, UsageSessionAggregator.PackageUsageStats> = getTodayUsageStatsByPackage()
+    ) {
+        if (statsByPkg.isEmpty()) return
+        val dateKey = LocalDate.now().toString()
+        val pm = context.packageManager
+
+        for ((pkg, stats) in statsByPkg) {
+            if (stats.foregroundMillis < 30_000L) continue
+            resolveAppName(pm, pkg) ?: continue
+            val existing = dao.getUsageLog(dateKey, pkg)
+            dao.upsertUsageLog(
+                UsageLogEntity(
+                    id = existing?.id ?: 0L,
+                    dateKey = dateKey,
+                    packageName = pkg,
+                    foregroundMillis = stats.foregroundMillis,
+                    openCount = stats.openCount,
+                    blockedCount = existing?.blockedCount ?: 0,
+                    nightForegroundMillis = stats.nightForegroundMillis
+                )
+            )
+        }
+    }
+
     fun getTodayTopApps(
         limit: Int = 10,
-        usageByPkg: Map<String, Long> = getTodayUsageMillisByPackage()
+        statsByPkg: Map<String, UsageSessionAggregator.PackageUsageStats> = getTodayUsageStatsByPackage()
     ): List<AppUsageSummary> {
-        if (usageByPkg.isEmpty()) return emptyList()
+        if (statsByPkg.isEmpty()) return emptyList()
         val pm = context.packageManager
-        return usageByPkg.entries
-            .sortedByDescending { it.value }
-            .mapNotNull { (pkg, millis) ->
-                if (millis < 30_000L) return@mapNotNull null
+        return statsByPkg.entries
+            .sortedByDescending { it.value.foregroundMillis }
+            .mapNotNull { (pkg, stats) ->
+                if (stats.foregroundMillis < 30_000L) return@mapNotNull null
                 val label = resolveAppName(pm, pkg) ?: return@mapNotNull null
                 AppUsageSummary(
                     packageName = pkg,
                     appName = label,
-                    foregroundMinutes = (millis / 60_000L).toInt(),
-                    foregroundMillis = millis
+                    foregroundMinutes = (stats.foregroundMillis / 60_000L).toInt(),
+                    foregroundMillis = stats.foregroundMillis,
+                    openCount = stats.openCount
                 )
             }
             .take(limit)
     }
 
-    /**
-     * Returns curated launchable distracting apps (social, video, games, saved rules, and apps used today)
-     * even if they haven't been opened yet today.
-     */
     fun getDistractingApps(
         savedRulePackages: Set<String>,
-        usageByPkg: Map<String, Long>,
+        statsByPkg: Map<String, UsageSessionAggregator.PackageUsageStats>,
         includeAllLaunchable: Boolean = false
     ): List<AppUsageSummary> {
         val pm = context.packageManager
@@ -111,7 +139,8 @@ class UsageStatsHelper(private val context: Context) {
             val pkg = appInfo.packageName ?: continue
             if (pkg == context.packageName || !seen.add(pkg)) continue
 
-            val usedMillis = usageByPkg[pkg] ?: 0L
+            val stats = statsByPkg[pkg]
+            val usedMillis = stats?.foregroundMillis ?: 0L
             val hasRule = savedRulePackages.contains(pkg)
             if (!includeAllLaunchable && !DistractingAppsFilter.isLikelyDistracting(
                     packageName = pkg,
@@ -123,13 +152,14 @@ class UsageStatsHelper(private val context: Context) {
                 continue
             }
 
-            val label = info.loadLabel(pm)?.toString()?.takeIf { it.isNotBlank() } ?: continue
+            val label = info.loadLabel(pm).toString().takeIf { it.isNotBlank() } ?: continue
             result.add(
                 AppUsageSummary(
                     packageName = pkg,
                     appName = label,
                     foregroundMinutes = (usedMillis / 60_000L).toInt(),
-                    foregroundMillis = usedMillis
+                    foregroundMillis = usedMillis,
+                    openCount = stats?.openCount ?: 0
                 )
             )
         }

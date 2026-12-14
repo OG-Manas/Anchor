@@ -11,6 +11,8 @@ import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.anchor.focus.core.security.PinSecurityManager
 import com.anchor.focus.core.security.PinThrottlePolicy
+import com.anchor.focus.data.reclaim.ReclaimCalculator
+import com.anchor.focus.ui.theme.ThemeMode
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
@@ -29,6 +31,9 @@ data class AnchorSettings(
     val failedPinAttempts: Int = 0,
     val pinLockedUntilMillis: Long = 0L,
     val darkTheme: Boolean = true,
+    val themeMode: ThemeMode = ThemeMode.DARK,
+    val dailyReclaimGoalMinutes: Int = 30,
+    val comparisonUnit: ReclaimCalculator.ComparisonUnit = ReclaimCalculator.ComparisonUnit.READING,
     val shortFormDailyLimitMinutes: Int = 5, // Option C: 0 = Instant block, >0 = Daily budget then block
     val shortFormUsedSecondsToday: Int = 0,
     val nodeInspectorEnabled: Boolean = false,
@@ -55,6 +60,9 @@ class AnchorPreferences(private val context: Context) {
         val FAILED_PIN_ATTEMPTS = intPreferencesKey("failed_pin_attempts")
         val PIN_LOCKED_UNTIL = longPreferencesKey("pin_locked_until_millis")
         val DARK_THEME = booleanPreferencesKey("dark_theme")
+        val THEME_MODE = stringPreferencesKey("theme_mode")
+        val DAILY_RECLAIM_GOAL_MINUTES = intPreferencesKey("daily_reclaim_goal_minutes")
+        val COMPARISON_UNIT = stringPreferencesKey("reclaim_comparison_unit")
         val SHORT_FORM_LIMIT_MINUTES = intPreferencesKey("short_form_daily_limit_minutes")
         val SHORT_FORM_USED_SECONDS = intPreferencesKey("short_form_used_seconds_today")
         val SHORT_FORM_DATE_KEY = stringPreferencesKey("short_form_usage_date_key")
@@ -68,6 +76,14 @@ class AnchorPreferences(private val context: Context) {
         val storedDate = prefs[Keys.SHORT_FORM_DATE_KEY].orEmpty()
         val usedSeconds = if (storedDate == today) prefs[Keys.SHORT_FORM_USED_SECONDS] ?: 0 else 0
 
+        val legacyDark = prefs[Keys.DARK_THEME] ?: true
+        val resolvedThemeMode = prefs[Keys.THEME_MODE]?.let { raw ->
+            ThemeMode.entries.firstOrNull { it.name == raw }
+        } ?: if (legacyDark) ThemeMode.DARK else ThemeMode.LIGHT
+        val resolvedUnit = prefs[Keys.COMPARISON_UNIT]?.let { raw ->
+            ReclaimCalculator.ComparisonUnit.entries.firstOrNull { it.name == raw }
+        } ?: ReclaimCalculator.ComparisonUnit.READING
+
         AnchorSettings(
             masterProtectionEnabled = prefs[Keys.MASTER_PROTECTION] ?: true,
             noScrollEnabled = prefs[Keys.NOSCROLL_ENABLED] ?: true,
@@ -77,7 +93,10 @@ class AnchorPreferences(private val context: Context) {
             hasPinConfigured = !prefs[Keys.PIN_HASH].isNullOrBlank(),
             failedPinAttempts = prefs[Keys.FAILED_PIN_ATTEMPTS] ?: 0,
             pinLockedUntilMillis = prefs[Keys.PIN_LOCKED_UNTIL] ?: 0L,
-            darkTheme = prefs[Keys.DARK_THEME] ?: true,
+            darkTheme = resolvedThemeMode == ThemeMode.DARK,
+            themeMode = resolvedThemeMode,
+            dailyReclaimGoalMinutes = prefs[Keys.DAILY_RECLAIM_GOAL_MINUTES] ?: 30,
+            comparisonUnit = resolvedUnit,
             shortFormDailyLimitMinutes = prefs[Keys.SHORT_FORM_LIMIT_MINUTES] ?: 5,
             shortFormUsedSecondsToday = usedSeconds,
             nodeInspectorEnabled = prefs[Keys.NODE_INSPECTOR_ENABLED] ?: false,
@@ -137,7 +156,22 @@ class AnchorPreferences(private val context: Context) {
     }
 
     suspend fun setDarkTheme(enabled: Boolean) {
-        context.anchorDataStore.edit { it[Keys.DARK_THEME] = enabled }
+        setThemeMode(if (enabled) ThemeMode.DARK else ThemeMode.LIGHT)
+    }
+
+    suspend fun setThemeMode(mode: ThemeMode) {
+        context.anchorDataStore.edit {
+            it[Keys.THEME_MODE] = mode.name
+            it[Keys.DARK_THEME] = mode == ThemeMode.DARK
+        }
+    }
+
+    suspend fun setDailyReclaimGoalMinutes(minutes: Int) {
+        context.anchorDataStore.edit { it[Keys.DAILY_RECLAIM_GOAL_MINUTES] = minutes.coerceIn(5, 240) }
+    }
+
+    suspend fun setComparisonUnit(unit: ReclaimCalculator.ComparisonUnit) {
+        context.anchorDataStore.edit { it[Keys.COMPARISON_UNIT] = unit.name }
     }
 
     suspend fun setTimeBoxUnlock(packageName: String, unlockUntilMillis: Long) {

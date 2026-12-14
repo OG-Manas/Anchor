@@ -24,7 +24,7 @@ class MainActivity : ComponentActivity() {
       val settings by preferences.settingsFlow.collectAsStateWithLifecycle(
         initialValue = AnchorSettings()
       )
-      AnchorTheme(darkTheme = settings.darkTheme) {
+      AnchorTheme(themeMode = settings.themeMode) {
         Surface(
           modifier = Modifier.fillMaxSize(),
           color = MaterialTheme.colorScheme.background

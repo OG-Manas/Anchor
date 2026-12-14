@@ -32,16 +32,32 @@ interface AnchorDao {
     @Query("DELETE FROM focus_sessions WHERE id = :id")
     suspend fun deleteFocusSession(id: Long)
 
-    // --- Usage Logs ---
+    // --- Usage Logs (Actual usage & open counts only) ---
     @Query("SELECT * FROM usage_logs WHERE dateKey = :dateKey ORDER BY foregroundMillis DESC")
     fun observeUsageForDate(dateKey: String): Flow<List<UsageLogEntity>>
 
-    @Query("SELECT SUM(blockedCount) FROM usage_logs WHERE dateKey = :dateKey")
-    fun observeBlockedCountForDate(dateKey: String): Flow<Int?>
+    @Query("SELECT * FROM usage_logs WHERE dateKey BETWEEN :startDateKey AND :endDateKey ORDER BY dateKey ASC, foregroundMillis DESC")
+    fun observeUsageBetween(startDateKey: String, endDateKey: String): Flow<List<UsageLogEntity>>
 
     @Query("SELECT * FROM usage_logs WHERE dateKey = :dateKey AND packageName = :packageName LIMIT 1")
     suspend fun getUsageLog(dateKey: String, packageName: String): UsageLogEntity?
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertUsageLog(log: UsageLogEntity)
+
+    @Query("DELETE FROM usage_logs")
+    suspend fun clearAllUsageLogs()
+
+    // --- Intervention Logs (BePresent & NoScroll events only) ---
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertIntervention(log: InterventionLogEntity): Long
+
+    @Query("SELECT * FROM intervention_logs WHERE dateKey = :dateKey ORDER BY timestampMillis DESC")
+    fun observeInterventionsForDate(dateKey: String): Flow<List<InterventionLogEntity>>
+
+    @Query("SELECT * FROM intervention_logs WHERE dateKey BETWEEN :startDateKey AND :endDateKey ORDER BY timestampMillis DESC")
+    fun observeInterventionsBetween(startDateKey: String, endDateKey: String): Flow<List<InterventionLogEntity>>
+
+    @Query("DELETE FROM intervention_logs")
+    suspend fun clearAllInterventions()
 }

@@ -56,4 +56,27 @@ class UsageSessionAggregatorTest {
         assertEquals(null, result["com.anchor.focus"])
         assertEquals(45_000L, result["com.instagram.android"])
     }
+
+    @Test
+    fun `tracks open counts without inflating intra-app transitions and computes night usage`() {
+        val startOfDay = 0L
+        val hour = 3_600_000L
+        val now = 24L * hour
+
+        val events = listOf(
+            // Late night 01:00..01:30 (30m night)
+            UsageSessionAggregator.RawUsageEvent("com.instagram.android", "MainActivity", UsageSessionAggregator.EVENT_RESUMED, 1L * hour),
+            UsageSessionAggregator.RawUsageEvent("com.instagram.android", "DetailActivity", UsageSessionAggregator.EVENT_RESUMED, 1L * hour + 300_000L),
+            UsageSessionAggregator.RawUsageEvent("com.instagram.android", "MainActivity", UsageSessionAggregator.EVENT_PAUSED, 1L * hour + 600_000L),
+            UsageSessionAggregator.RawUsageEvent("com.instagram.android", "DetailActivity", UsageSessionAggregator.EVENT_PAUSED, 1L * hour + 1_800_000L),
+            // Daytime 14:00..14:15 (0m night)
+            UsageSessionAggregator.RawUsageEvent("com.instagram.android", "MainActivity", UsageSessionAggregator.EVENT_RESUMED, 14L * hour),
+            UsageSessionAggregator.RawUsageEvent("com.instagram.android", "MainActivity", UsageSessionAggregator.EVENT_PAUSED, 14L * hour + 900_000L)
+        )
+
+        val stats = UsageSessionAggregator.computeUsageStatsByPackage(events, startOfDay, now).getValue("com.instagram.android")
+        assertEquals(2, stats.openCount)
+        assertEquals(2_700_000L, stats.foregroundMillis)
+        assertEquals(1_800_000L, stats.nightForegroundMillis)
+    }
 }

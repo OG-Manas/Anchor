@@ -10,11 +10,15 @@ import com.anchor.focus.core.permissions.PermissionHealthState
 import com.anchor.focus.core.security.PinThrottlePolicy
 import com.anchor.focus.core.security.SafetyGuard
 import com.anchor.focus.data.local.AppRuleEntity
+import com.anchor.focus.data.local.InterventionLogEntity
 import com.anchor.focus.data.preferences.AnchorSettings
+import com.anchor.focus.data.reclaim.ReclaimCalculator
 import com.anchor.focus.data.usage.AppUsageSummary
 import com.anchor.focus.service.AnchorMonitorService
 import com.anchor.focus.service.LiveMonitorState
 import com.anchor.focus.service.MonitorStateHolder
+import com.anchor.focus.ui.theme.ThemeMode
+import java.time.LocalDate
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -55,6 +59,9 @@ data class DashboardUiState(
     val distractingApps: List<AppUsageSummary> = emptyList(),
     val allLaunchableApps: List<AppUsageSummary> = emptyList(),
     val appRulesByPackage: Map<String, AppRuleEntity> = emptyMap(),
+    val reclaimOverview: ReclaimCalculator.ReclaimOverview = ReclaimCalculator.ReclaimOverview(0L, 0, 30, 0f, null, null),
+    val todayInterventions: List<InterventionLogEntity> = emptyList(),
+    val weeklyStats: List<ReclaimCalculator.DailyStats> = emptyList(),
     val circuitBreakerTripped: Boolean = false,
     val pinFeedback: String? = null,
     val pendingProtectedAction: ProtectedAction? = null,
@@ -73,11 +80,15 @@ class MainScreenViewModel(application: Application) : AndroidViewModel(applicati
     private val _topApps = MutableStateFlow<List<AppUsageSummary>>(emptyList())
     private val _distractingApps = MutableStateFlow<List<AppUsageSummary>>(emptyList())
     private val _allLaunchableApps = MutableStateFlow<List<AppUsageSummary>>(emptyList())
+    private val _todayTotalMillis = MutableStateFlow(0L)
     private val _circuitTripped = MutableStateFlow(SafetyGuard.isCircuitBreakerTripped(app))
     private val _pinFeedback = MutableStateFlow<String?>(null)
     private val _pendingAction = MutableStateFlow<ProtectedAction?>(null)
     private val _pinVerifyError = MutableStateFlow<String?>(null)
     private val _showPinSetup = MutableStateFlow(false)
+
+    private val todayKey: String get() = LocalDate.now().toString()
+    private val weekStartKey: String get() = LocalDate.now().minusDays(6).toString()
 
     private val baseStateFlow = combine(
         preferences.settingsFlow,
@@ -95,6 +106,14 @@ class MainScreenViewModel(application: Application) : AndroidViewModel(applicati
         )
     }
 
+    private val reclaimDataFlow = combine(
+        _todayTotalMillis,
+        dao.observeUsageBetween(weekStartKey, todayKey),
+        dao.observeInterventionsBetween(weekStartKey, todayKey)
+    ) { todayLiveMillis, weekUsage, weekInterventions ->
+        Triple(todayLiveMillis, weekUsage, weekInterventions)
+    }
+
     private val appCatalogFlow = combine(_distractingApps, _allLaunchableApps) { distracting, all ->
         distracting to all
     }
@@ -109,10 +128,53 @@ class MainScreenViewModel(application: Application) : AndroidViewModel(applicati
         UiExtras(tripped, pinFeedback, pendingAction, verifyError, showPinSetup)
     }
 
-    val uiState: StateFlow<DashboardUiState> = combine(baseStateFlow, appCatalogFlow, uiExtrasFlow) { base, catalog, extras ->
+    val uiState: StateFlow<DashboardUiState> = combine(
+        baseStateFlow,
+        appCatalogFlow,
+        reclaimDataFlow,
+        uiExtrasFlow
+    ) { base, catalog, reclaimData, extras ->
+        val today = todayKey
+        val (todayLiveMillis, weekUsage, weekInterventions) = reclaimData
+        val usageByDate = weekUsage.groupBy { it.dateKey }
+        val interventionsByDate = weekInterventions.groupBy { it.dateKey }
+
+        val dailyList = (6 downTo 0).map { offset ->
+            val key = LocalDate.now().minusDays(offset.toLong()).toString()
+            val dayLogs = usageByDate[key].orEmpty()
+            val dayInterventions = interventionsByDate[key].orEmpty()
+            val actualMs = if (key == today && todayLiveMillis > 0L) {
+                todayLiveMillis
+            } else {
+                dayLogs.sumOf { it.foregroundMillis }
+            }
+            val nightMs = dayLogs.sumOf { it.nightForegroundMillis }
+            val reclaimedSecs = dayInterventions.sumOf { it.estimatedSavedSeconds }
+            ReclaimCalculator.DailyStats(
+                dateKey = key,
+                actualScreenTimeMillis = actualMs,
+                estimatedReclaimedSeconds = reclaimedSecs,
+                nightScreenTimeMillis = nightMs,
+                interventionCount = dayInterventions.size,
+                leftCount = dayInterventions.count { it.userLeft }
+            )
+        }
+
+        val todayStats = dailyList.last()
+        val priorActuals = dailyList.dropLast(1).map { it.actualScreenTimeMillis }
+        val overview = ReclaimCalculator.computeOverview(
+            todayActualMillis = todayStats.actualScreenTimeMillis,
+            todayReclaimedSeconds = todayStats.estimatedReclaimedSeconds,
+            dailyGoalMinutes = base.settings.dailyReclaimGoalMinutes,
+            priorDaysActualMillis = priorActuals
+        )
+
         base.copy(
             distractingApps = catalog.first,
             allLaunchableApps = catalog.second,
+            reclaimOverview = overview,
+            todayInterventions = interventionsByDate[today].orEmpty().take(5),
+            weeklyStats = dailyList,
             circuitBreakerTripped = extras.circuitTripped,
             pinFeedback = extras.pinFeedback,
             pendingProtectedAction = extras.pendingAction,
@@ -135,25 +197,29 @@ class MainScreenViewModel(application: Application) : AndroidViewModel(applicati
         _circuitTripped.value = SafetyGuard.isCircuitBreakerTripped(app)
 
         viewModelScope.launch(Dispatchers.IO) {
-            val usageByPkg = if (currentPermissions.usageAccessGranted) {
-                usageStatsHelper.getTodayUsageMillisByPackage()
+            val statsByPkg = if (currentPermissions.usageAccessGranted) {
+                usageStatsHelper.getTodayUsageStatsByPackage()
             } else {
                 emptyMap()
             }
+            _todayTotalMillis.value = statsByPkg.values.sumOf { it.foregroundMillis }
+            if (currentPermissions.usageAccessGranted) {
+                usageStatsHelper.syncTodayUsageLogs(dao, statsByPkg)
+            }
             val savedRulePackages = uiState.value.appRulesByPackage.keys
             _topApps.value = if (currentPermissions.usageAccessGranted) {
-                usageStatsHelper.getTodayTopApps(limit = 8, usageByPkg = usageByPkg)
+                usageStatsHelper.getTodayTopApps(limit = 8, statsByPkg = statsByPkg)
             } else {
                 emptyList()
             }
             _distractingApps.value = usageStatsHelper.getDistractingApps(
                 savedRulePackages = savedRulePackages,
-                usageByPkg = usageByPkg,
+                statsByPkg = statsByPkg,
                 includeAllLaunchable = false
             )
             _allLaunchableApps.value = usageStatsHelper.getDistractingApps(
                 savedRulePackages = savedRulePackages,
-                usageByPkg = usageByPkg,
+                statsByPkg = statsByPkg,
                 includeAllLaunchable = true
             )
         }
@@ -315,6 +381,24 @@ class MainScreenViewModel(application: Application) : AndroidViewModel(applicati
     fun setDarkTheme(enabled: Boolean) {
         viewModelScope.launch {
             preferences.setDarkTheme(enabled)
+        }
+    }
+
+    fun setThemeMode(mode: ThemeMode) {
+        viewModelScope.launch {
+            preferences.setThemeMode(mode)
+        }
+    }
+
+    fun setDailyReclaimGoalMinutes(minutes: Int) {
+        viewModelScope.launch {
+            preferences.setDailyReclaimGoalMinutes(minutes)
+        }
+    }
+
+    fun setComparisonUnit(unit: ReclaimCalculator.ComparisonUnit) {
+        viewModelScope.launch {
+            preferences.setComparisonUnit(unit)
         }
     }
 

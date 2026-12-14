@@ -5,6 +5,7 @@ import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -27,6 +28,7 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Warning
 import androidx.compose.material3.AlertDialog
@@ -56,6 +58,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -67,7 +70,12 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import com.anchor.focus.data.local.InterventionLogEntity
+import com.anchor.focus.data.reclaim.ReclaimCalculator
 import com.anchor.focus.data.usage.AppUsageSummary
+import java.time.LocalDate
+import java.time.format.DateTimeFormatter
+import java.util.Locale
 
 @Composable
 internal fun AnchorCard(
@@ -82,6 +90,335 @@ internal fun AnchorCard(
     ) {
         Column(content = content)
     }
+}
+
+@Composable
+internal fun ReclaimedTimeOrbCard(
+    overview: ReclaimCalculator.ReclaimOverview,
+    comparisonUnit: ReclaimCalculator.ComparisonUnit,
+    onShowMethodology: () -> Unit
+) {
+    val reclaimedMinutes = overview.estimatedReclaimedSeconds / 60
+    val animatedProgress by animateFloatAsState(
+        targetValue = overview.goalProgress,
+        animationSpec = tween(durationMillis = 550, easing = FastOutSlowInEasing),
+        label = "reclaimOrbProgress"
+    )
+    val trackColor = MaterialTheme.colorScheme.surfaceVariant
+    val primaryColor = MaterialTheme.colorScheme.primary
+    val orbFillColor = primaryColor.copy(alpha = 0.12f)
+
+    AnchorCard {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp, vertical = 24.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .size(172.dp)
+                    .semantics {
+                        contentDescription = "$reclaimedMinutes minutes estimated reclaimed today out of ${overview.dailyGoalMinutes} minute daily goal"
+                    }
+            ) {
+                Canvas(modifier = Modifier.size(172.dp)) {
+                    val strokeWidth = 10.dp.toPx()
+                    drawCircle(
+                        color = orbFillColor,
+                        radius = (size.minDimension - strokeWidth * 2) / 2f
+                    )
+                    drawArc(
+                        color = trackColor,
+                        startAngle = -90f,
+                        sweepAngle = 360f,
+                        useCenter = false,
+                        style = Stroke(width = strokeWidth, cap = StrokeCap.Round)
+                    )
+                    drawArc(
+                        color = primaryColor,
+                        startAngle = -90f,
+                        sweepAngle = 360f * animatedProgress,
+                        useCenter = false,
+                        style = Stroke(width = strokeWidth, cap = StrokeCap.Round)
+                    )
+                }
+
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text(
+                        text = "$reclaimedMinutes min",
+                        style = MaterialTheme.typography.displayLarge,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Text(
+                        text = "reclaimed today",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+
+            Text(
+                text = ReclaimCalculator.formatComparison(reclaimedMinutes, comparisonUnit),
+                style = MaterialTheme.typography.bodyLarge,
+                color = MaterialTheme.colorScheme.onSurface,
+                textAlign = TextAlign.Center
+            )
+
+            Row(
+                modifier = Modifier
+                    .clip(MaterialTheme.shapes.small)
+                    .clickable(role = Role.Button, onClick = onShowMethodology)
+                    .padding(horizontal = 10.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Info,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(15.dp)
+                )
+                Text(
+                    text = "Goal ${reclaimedMinutes}/${overview.dailyGoalMinutes}m \u2022 Conservative estimate",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
+    }
+}
+
+@Composable
+internal fun ScreenTimeSummaryCard(
+    usageAccessGranted: Boolean,
+    overview: ReclaimCalculator.ReclaimOverview,
+    nightMillis: Long,
+    onOpenSystemTab: () -> Unit
+) {
+    AnchorCard {
+        Column(
+            modifier = Modifier.padding(20.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Text(
+                text = "SCREEN TIME TODAY",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+
+            if (!usageAccessGranted) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "Unavailable \u2014 Enable Usage Access to measure screen time.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.weight(1f).padding(end = 8.dp)
+                    )
+                    TextButton(
+                        onClick = onOpenSystemTab,
+                        modifier = Modifier.heightIn(min = 48.dp)
+                    ) {
+                        Text("Enable", color = MaterialTheme.colorScheme.primary)
+                    }
+                }
+            } else {
+                val totalMins = (overview.actualScreenTimeMillis / 60_000L).toInt()
+                val nightMins = (nightMillis / 60_000L).toInt()
+                val avgText = when (val pct = overview.changeVsAveragePercent) {
+                    null -> "Building 7-day baseline"
+                    0 -> "Matching 7-day average"
+                    else -> if (pct > 0) "+$pct% vs 7-day avg" else "$pct% vs 7-day avg"
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.Bottom
+                ) {
+                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(
+                            text = formatDurationMinutes(totalMins),
+                            style = MaterialTheme.typography.headlineMedium,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Text(
+                            text = avgText,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Surface(
+                        color = MaterialTheme.colorScheme.surfaceVariant,
+                        shape = MaterialTheme.shapes.small
+                    ) {
+                        Text(
+                            text = "Night ${formatDurationMinutes(nightMins)}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+internal fun WeeklyReclaimChartCard(
+    weeklyStats: List<ReclaimCalculator.DailyStats>
+) {
+    if (weeklyStats.isEmpty()) return
+    var selectedIndex by remember(weeklyStats.size) { mutableStateOf(weeklyStats.lastIndex) }
+    val maxMillis = weeklyStats.maxOfOrNull { it.actualScreenTimeMillis }?.coerceAtLeast(60_000L) ?: 60_000L
+    val selectedDay = weeklyStats.getOrNull(selectedIndex) ?: weeklyStats.last()
+    val dayFmt = remember { DateTimeFormatter.ofPattern("EEE", Locale.getDefault()) }
+
+    AnchorCard {
+        Column(
+            modifier = Modifier.padding(20.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "THIS WEEK",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Text(
+                    text = "${selectedDay.dateKey} \u2022 ${formatDurationMinutes((selectedDay.actualScreenTimeMillis / 60_000L).toInt())}",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.primary
+                )
+            }
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(110.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.Bottom
+            ) {
+                weeklyStats.forEachIndexed { idx, day ->
+                    val isSelected = idx == selectedIndex
+                    val ratio = (day.actualScreenTimeMillis.toFloat() / maxMillis.toFloat()).coerceIn(0.06f, 1f)
+                    val label = try {
+                        LocalDate.parse(day.dateKey).format(dayFmt)
+                    } catch (_: Exception) {
+                        day.dateKey.takeLast(2)
+                    }
+
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(MaterialTheme.shapes.small)
+                            .clickable { selectedIndex = idx }
+                            .padding(vertical = 4.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.Bottom
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth(0.55f)
+                                .height((72f * ratio).dp.coerceAtLeast(6.dp))
+                                .clip(MaterialTheme.shapes.extraSmall)
+                                .background(
+                                    if (isSelected) MaterialTheme.colorScheme.primary
+                                    else MaterialTheme.colorScheme.primary.copy(alpha = 0.28f)
+                                )
+                        )
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Text(
+                            text = label,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if (isSelected) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+            }
+
+            Text(
+                text = "Estimated reclaimed: ${selectedDay.estimatedReclaimedSeconds / 60}m (${selectedDay.leftCount}/${selectedDay.interventionCount} pauses left)",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+    }
+}
+
+@Composable
+internal fun AnchorActivityCard(
+    interventions: List<InterventionLogEntity>
+) {
+    AnchorCard {
+        Column(modifier = Modifier.padding(vertical = 6.dp)) {
+            if (interventions.isEmpty()) {
+                Text(
+                    text = "No interventions recorded today yet.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(18.dp)
+                )
+            } else {
+                interventions.forEachIndexed { idx, item ->
+                    val actionText = if (item.userLeft) {
+                        val savedMins = item.estimatedSavedSeconds / 60
+                        if (savedMins > 0) "Stepped back (~${savedMins}m)" else "Stepped back"
+                    } else {
+                        "Continued"
+                    }
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 18.dp, vertical = 10.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = item.appName,
+                                style = MaterialTheme.typography.bodyLarge,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Text(
+                                text = if (item.interventionType == "NO_SCROLL") "NoScroll boundary" else "BePresent doorway",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Text(
+                            text = actionText,
+                            style = MaterialTheme.typography.labelLarge,
+                            color = if (item.userLeft) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    if (idx < interventions.lastIndex) {
+                        HorizontalDivider(
+                            modifier = Modifier.padding(horizontal = 18.dp),
+                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+internal fun formatDurationMinutes(totalMinutes: Int): String {
+    val hours = totalMinutes / 60
+    val mins = totalMinutes % 60
+    return if (hours > 0) "${hours}h ${mins}m" else "${mins}m"
 }
 
 @Composable

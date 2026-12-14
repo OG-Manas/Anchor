@@ -1,6 +1,7 @@
 package com.anchor.focus.data.local
 
 import androidx.room.Entity
+import androidx.room.Index
 import androidx.room.PrimaryKey
 
 @Entity(tableName = "app_rules")
@@ -37,5 +38,22 @@ data class UsageLogEntity(
     val packageName: String,
     val foregroundMillis: Long = 0L,
     val openCount: Int = 0,
-    val blockedCount: Int = 0
+    val blockedCount: Int = 0,
+    val nightForegroundMillis: Long = 0L
+)
+
+@Entity(
+    tableName = "intervention_logs",
+    indices = [Index(value = ["dateKey"])]
+)
+data class InterventionLogEntity(
+    @PrimaryKey(autoGenerate = true)
+    val id: Long = 0,
+    val dateKey: String, // YYYY-MM-DD
+    val timestampMillis: Long,
+    val packageName: String,
+    val appName: String,
+    val interventionType: String, // "BE_PRESENT", "NO_SCROLL", "DAILY_LIMIT", "FOCUS"
+    val userLeft: Boolean,
+    val estimatedSavedSeconds: Int = 0 // 0 when user continued or no defensible estimate
 )

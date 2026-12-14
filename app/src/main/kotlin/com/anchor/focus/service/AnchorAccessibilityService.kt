@@ -9,7 +9,10 @@ import android.view.accessibility.AccessibilityEvent
 import com.anchor.focus.AnchorApplication
 import com.anchor.focus.core.security.SafetyGuard
 import com.anchor.focus.data.local.AppRuleEntity
+import com.anchor.focus.data.local.InterventionLogEntity
 import com.anchor.focus.data.preferences.AnchorSettings
+import com.anchor.focus.data.reclaim.ReclaimCalculator
+import java.time.LocalDate
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -66,6 +69,7 @@ class AnchorAccessibilityService : AccessibilityService() {
 
     private val timeBoxedUnlockUntilMillis = ConcurrentHashMap<String, Long>()
     private val cachedAppUsageMillis = ConcurrentHashMap<String, Long>()
+    private val lastNoScrollLogMillis = ConcurrentHashMap<String, Long>()
     @Volatile
     private var lastUsageRefreshMillis: Long = 0L
     private var tickerJob: Job? = null
@@ -174,7 +178,9 @@ class AnchorAccessibilityService : AccessibilityService() {
 
             currentlyInShortForm = inspection.isShortFormDetected
             if (inspection.isShortFormDetected && isShortFormBudgetExhausted(settings)) {
-                performCooldownBack(inspection.matchedRuleLabel ?: "Short-Form")
+                val label = inspection.matchedRuleLabel ?: "Short-Form"
+                performCooldownBack(label)
+                logNoScrollIntervention(pkg, label)
             }
         }
     }
@@ -211,9 +217,36 @@ class AnchorAccessibilityService : AccessibilityService() {
                     val app = application as AnchorApplication
                     serviceScope.launch {
                         app.preferences.setTimeBoxUnlock(pkg, until)
+                        app.database.anchorDao().insertIntervention(
+                            InterventionLogEntity(
+                                dateKey = LocalDate.now().toString(),
+                                timestampMillis = System.currentTimeMillis(),
+                                packageName = pkg,
+                                appName = rule.appName,
+                                interventionType = "BE_PRESENT",
+                                userLeft = false,
+                                estimatedSavedSeconds = 0
+                            )
+                        )
                     }
                 },
                 onGoBack = {
+                    val type = if (dailyLimitReached) "DAILY_LIMIT" else "BE_PRESENT"
+                    val saved = ReclaimCalculator.conservativeSavedSeconds(type, userLeft = true)
+                    val app = application as AnchorApplication
+                    serviceScope.launch {
+                        app.database.anchorDao().insertIntervention(
+                            InterventionLogEntity(
+                                dateKey = LocalDate.now().toString(),
+                                timestampMillis = System.currentTimeMillis(),
+                                packageName = pkg,
+                                appName = rule.appName,
+                                interventionType = type,
+                                userLeft = true,
+                                estimatedSavedSeconds = saved
+                            )
+                        )
+                    }
                     performGlobalAction(GLOBAL_ACTION_HOME)
                 }
             )
@@ -297,6 +330,28 @@ class AnchorAccessibilityService : AccessibilityService() {
         if (delta <= 0) return
         pendingShortFormSeconds = 0
         app.preferences.addShortFormUsedSeconds(delta)
+    }
+
+    private fun logNoScrollIntervention(packageName: String, label: String) {
+        val now = System.currentTimeMillis()
+        val lastLogged = lastNoScrollLogMillis[packageName] ?: 0L
+        if (now - lastLogged < 60_000L) return
+        lastNoScrollLogMillis[packageName] = now
+
+        val app = application as AnchorApplication
+        serviceScope.launch {
+            app.database.anchorDao().insertIntervention(
+                InterventionLogEntity(
+                    dateKey = LocalDate.now().toString(),
+                    timestampMillis = now,
+                    packageName = packageName,
+                    appName = label,
+                    interventionType = "NO_SCROLL",
+                    userLeft = true,
+                    estimatedSavedSeconds = ReclaimCalculator.conservativeSavedSeconds("NO_SCROLL", userLeft = true)
+                )
+            )
+        }
     }
 
     private fun performCooldownBack(reason: String) {

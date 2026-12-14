@@ -3,57 +3,60 @@ package com.anchor.focus.ui.theme
 import androidx.compose.ui.graphics.Color
 
 // ==========================================
-// Obsidian & Sage — Dark-First Mindful Palette
+// Warm Ivory & Deep Charcoal — Calm Muted Sage System
 // ==========================================
 
-// Core Obsidian Surfaces
-val ObsidianBackground = Color(0xFF0D1117)
-val SlateSurface = Color(0xFF161B22)
-val ElevatedSlate = Color(0xFF21262D)
-val HighestSlate = Color(0xFF2B313B)
-val SubtleOutline = Color(0xFF30363D)
+// Dark Palette (Deep Charcoal)
+val CharcoalBackground = Color(0xFF131416)
+val CharcoalSurface = Color(0xFF1C1E21)
+val CharcoalElevated = Color(0xFF25282D)
+val CharcoalHighest = Color(0xFF2F3339)
+val CharcoalOutline = Color(0xFF34383F)
 
-// Mindful Accents
-val SageTeal = Color(0xFF4FD1C5)
-val OnSageTeal = Color(0xFF062926)
-val SageContainer = Color(0xFF134E4A)
-val OnSageContainer = Color(0xFFCCFBF1)
+val MutedSageDark = Color(0xFF6FC2A3)
+val OnMutedSageDark = Color(0xFF0A291E)
+val SageContainerDark = Color(0xFF1E3B30)
+val OnSageContainerDark = Color(0xFFCDEEE1)
 
-val WarmAmber = Color(0xFFF6AD55)
-val OnWarmAmber = Color(0xFF381E00)
-val AmberContainer = Color(0xFF4A2C00)
-val OnAmberContainer = Color(0xFFFFDDB3)
+val SoftStoneDark = Color(0xFFD6A870)
+val OnSoftStoneDark = Color(0xFF352208)
+val StoneContainerDark = Color(0xFF3E2D18)
+val OnStoneContainerDark = Color(0xFFF7E2C6)
 
-val MutedCoral = Color(0xFFFC8181)
-val OnMutedCoral = Color(0xFF4A0808)
-val CoralContainer = Color(0xFF5C1414)
+val MutedCoral = Color(0xFFE58A8A)
+val OnMutedCoral = Color(0xFF420D0D)
+val CoralContainer = Color(0xFF4F1A1A)
 val OnCoralContainer = Color(0xFFFFDAD6)
 
-val CalmBlueGray = Color(0xFF94A3B8)
-val OnCalmBlueGray = Color(0xFF1E293B)
+val SoftSlateGray = Color(0xFF9AA1AB)
+val OnSoftSlateGray = Color(0xFF1E2228)
 
-// Text Hierarchy
-val TextPrimaryDark = Color(0xFFF0F6FC)
-val TextSecondaryDark = Color(0xFF8B949E)
+val TextPrimaryDark = Color(0xFFF3F2EE)
+val TextSecondaryDark = Color(0xFF9BA0A8)
 
-// ==========================================
-// Optional Light Palette (Calm Paper)
-// ==========================================
-val PaperBackground = Color(0xFFF6F8FA)
-val PaperSurface = Color(0xFFFFFFFF)
-val PaperSurfaceElevated = Color(0xFFEAECEF)
-val PaperOutline = Color(0xFFD0D7DE)
+// Light Palette (Warm Ivory)
+val IvoryBackground = Color(0xFFFAF8F5)
+val IvorySurface = Color(0xFFFFFFFF)
+val IvorySurfaceElevated = Color(0xFFF0EDE6)
+val IvoryHighest = Color(0xFFE5E1D8)
+val IvoryOutline = Color(0xFFDCD7CC)
 
-val SageTealLight = Color(0xFF0D9488)
-val OnSageTealLight = Color(0xFFFFFFFF)
-val SageContainerLight = Color(0xFFCCFBF1)
-val OnSageContainerLight = Color(0xFF0F3D39)
+val MutedSageLight = Color(0xFF3F7D67)
+val OnMutedSageLight = Color(0xFFFFFFFF)
+val SageContainerLight = Color(0xFFDCEEE6)
+val OnSageContainerLight = Color(0xFF143529)
 
-val WarmAmberLight = Color(0xFFD97706)
-val OnWarmAmberLight = Color(0xFFFFFFFF)
+val SoftStoneLight = Color(0xFF9A7448)
+val OnSoftStoneLight = Color(0xFFFFFFFF)
+val StoneContainerLight = Color(0xFFF3EAE0)
+val OnStoneContainerLight = Color(0xFF3D2B14)
 
-val MutedCoralLight = Color(0xFFDC2626)
+val MutedCoralLight = Color(0xFFC94A4A)
 val OnMutedCoralLight = Color(0xFFFFFFFF)
 
-val TextPrimaryLight = Color(0xFF1F2328)
-val TextSecondaryLight = Color(0xFF57606A)
+val TextPrimaryLight = Color(0xFF1C1D1F)
+val TextSecondaryLight = Color(0xFF63676D)
+
+// Backwards-compatible aliases
+val SageTeal = MutedSageDark
+val WarmAmber = SoftStoneDark

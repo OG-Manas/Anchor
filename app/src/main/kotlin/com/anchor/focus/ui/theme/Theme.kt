@@ -1,6 +1,7 @@
 package com.anchor.focus.ui.theme
 
 import android.app.Activity
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
@@ -10,60 +11,66 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalView
 import androidx.core.view.WindowCompat
 
-private val ObsidianDarkColorScheme = darkColorScheme(
-    primary = SageTeal,
-    onPrimary = OnSageTeal,
-    primaryContainer = SageContainer,
-    onPrimaryContainer = OnSageContainer,
-    secondary = WarmAmber,
-    onSecondary = OnWarmAmber,
-    secondaryContainer = AmberContainer,
-    onSecondaryContainer = OnAmberContainer,
-    tertiary = CalmBlueGray,
-    onTertiary = OnCalmBlueGray,
-    background = ObsidianBackground,
+enum class ThemeMode(val label: String) {
+    SYSTEM("System"),
+    LIGHT("Light"),
+    DARK("Dark")
+}
+
+private val DeepCharcoalColorScheme = darkColorScheme(
+    primary = MutedSageDark,
+    onPrimary = OnMutedSageDark,
+    primaryContainer = SageContainerDark,
+    onPrimaryContainer = OnSageContainerDark,
+    secondary = SoftStoneDark,
+    onSecondary = OnSoftStoneDark,
+    secondaryContainer = StoneContainerDark,
+    onSecondaryContainer = OnStoneContainerDark,
+    tertiary = SoftSlateGray,
+    onTertiary = OnSoftSlateGray,
+    background = CharcoalBackground,
     onBackground = TextPrimaryDark,
-    surface = SlateSurface,
+    surface = CharcoalSurface,
     onSurface = TextPrimaryDark,
-    surfaceVariant = ElevatedSlate,
+    surfaceVariant = CharcoalElevated,
     onSurfaceVariant = TextSecondaryDark,
-    surfaceContainerLowest = ObsidianBackground,
-    surfaceContainerLow = SlateSurface,
-    surfaceContainer = SlateSurface,
-    surfaceContainerHigh = ElevatedSlate,
-    surfaceContainerHighest = HighestSlate,
-    outline = SubtleOutline,
-    outlineVariant = SubtleOutline,
+    surfaceContainerLowest = CharcoalBackground,
+    surfaceContainerLow = CharcoalSurface,
+    surfaceContainer = CharcoalSurface,
+    surfaceContainerHigh = CharcoalElevated,
+    surfaceContainerHighest = CharcoalHighest,
+    outline = CharcoalOutline,
+    outlineVariant = CharcoalOutline,
     error = MutedCoral,
     onError = OnMutedCoral,
     errorContainer = CoralContainer,
     onErrorContainer = OnCoralContainer
 )
 
-private val CalmLightColorScheme = lightColorScheme(
-    primary = SageTealLight,
-    onPrimary = OnSageTealLight,
+private val WarmIvoryColorScheme = lightColorScheme(
+    primary = MutedSageLight,
+    onPrimary = OnMutedSageLight,
     primaryContainer = SageContainerLight,
     onPrimaryContainer = OnSageContainerLight,
-    secondary = WarmAmberLight,
-    onSecondary = OnWarmAmberLight,
-    secondaryContainer = Color(0xFFFEF3C7),
-    onSecondaryContainer = Color(0xFF451A03),
-    tertiary = CalmBlueGray,
+    secondary = SoftStoneLight,
+    onSecondary = OnSoftStoneLight,
+    secondaryContainer = StoneContainerLight,
+    onSecondaryContainer = OnStoneContainerLight,
+    tertiary = SoftSlateGray,
     onTertiary = Color.White,
-    background = PaperBackground,
+    background = IvoryBackground,
     onBackground = TextPrimaryLight,
-    surface = PaperSurface,
+    surface = IvorySurface,
     onSurface = TextPrimaryLight,
-    surfaceVariant = PaperSurfaceElevated,
+    surfaceVariant = IvorySurfaceElevated,
     onSurfaceVariant = TextSecondaryLight,
-    surfaceContainerLowest = PaperSurface,
-    surfaceContainerLow = PaperBackground,
-    surfaceContainer = PaperSurface,
-    surfaceContainerHigh = PaperSurfaceElevated,
-    surfaceContainerHighest = Color(0xFFD8DEE4),
-    outline = PaperOutline,
-    outlineVariant = PaperOutline,
+    surfaceContainerLowest = IvorySurface,
+    surfaceContainerLow = IvoryBackground,
+    surfaceContainer = IvorySurface,
+    surfaceContainerHigh = IvorySurfaceElevated,
+    surfaceContainerHighest = IvoryHighest,
+    outline = IvoryOutline,
+    outlineVariant = IvoryOutline,
     error = MutedCoralLight,
     onError = OnMutedCoralLight,
     errorContainer = Color(0xFFFEE2E2),
@@ -72,10 +79,15 @@ private val CalmLightColorScheme = lightColorScheme(
 
 @Composable
 fun AnchorTheme(
-    darkTheme: Boolean = true, // Dark-first by design for low-dopamine focus
+    themeMode: ThemeMode = ThemeMode.DARK,
+    darkTheme: Boolean = when (themeMode) {
+        ThemeMode.SYSTEM -> isSystemInDarkTheme()
+        ThemeMode.LIGHT -> false
+        ThemeMode.DARK -> true
+    },
     content: @Composable () -> Unit
 ) {
-    val colorScheme = if (darkTheme) ObsidianDarkColorScheme else CalmLightColorScheme
+    val colorScheme = if (darkTheme) DeepCharcoalColorScheme else WarmIvoryColorScheme
 
     val view = LocalView.current
     if (!view.isInEditMode) {
