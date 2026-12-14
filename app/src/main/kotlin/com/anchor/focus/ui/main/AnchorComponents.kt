@@ -19,27 +19,34 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Warning
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -302,7 +309,8 @@ internal fun GuardStatusPill(
 internal fun AppUsageInsightRow(
     app: AppUsageSummary,
     maxMinutes: Int,
-    ruleMode: AppRuleMode
+    ruleMode: AppRuleMode,
+    dailyLimitMinutes: Int = 0
 ) {
     val ratio = if (maxMinutes <= 0) 0f else (app.foregroundMinutes.toFloat() / maxMinutes.toFloat()).coerceIn(0.06f, 1f)
     val barColor = if (app.foregroundMinutes >= 60) {
@@ -334,14 +342,24 @@ internal fun AppUsageInsightRow(
                     color = MaterialTheme.colorScheme.onSurface
                 )
                 if (ruleMode != AppRuleMode.OFF) {
-                    val isBlocked = ruleMode == AppRuleMode.BLOCKED
-                    val tagColor = if (isBlocked) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary
+                    val tagColor = when (ruleMode) {
+                        AppRuleMode.BLOCKED -> MaterialTheme.colorScheme.error
+                        AppRuleMode.DAILY_LIMIT -> MaterialTheme.colorScheme.secondary
+                        AppRuleMode.TIME_BOX -> MaterialTheme.colorScheme.primary
+                        AppRuleMode.OFF -> MaterialTheme.colorScheme.primary
+                    }
+                    val tagText = when (ruleMode) {
+                        AppRuleMode.BLOCKED -> "Blocked"
+                        AppRuleMode.DAILY_LIMIT -> "${dailyLimitMinutes}m limit"
+                        AppRuleMode.TIME_BOX -> "Prompted"
+                        AppRuleMode.OFF -> ""
+                    }
                     Surface(
                         color = tagColor.copy(alpha = 0.14f),
                         shape = MaterialTheme.shapes.extraSmall
                     ) {
                         Text(
-                            text = if (isBlocked) "Blocked" else "Prompted",
+                            text = tagText,
                             style = MaterialTheme.typography.labelSmall,
                             color = tagColor,
                             modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
@@ -377,11 +395,13 @@ internal fun AppUsageInsightRow(
 internal fun AppUsageRow(
     app: AppUsageSummary,
     ruleMode: AppRuleMode,
-    onCycleMode: () -> Unit
+    dailyLimitMinutes: Int = 0,
+    onEditRule: () -> Unit
 ) {
     val targetBg = when (ruleMode) {
         AppRuleMode.OFF -> MaterialTheme.colorScheme.surfaceVariant
         AppRuleMode.TIME_BOX -> MaterialTheme.colorScheme.primary.copy(alpha = 0.16f)
+        AppRuleMode.DAILY_LIMIT -> MaterialTheme.colorScheme.secondary.copy(alpha = 0.16f)
         AppRuleMode.BLOCKED -> MaterialTheme.colorScheme.error.copy(alpha = 0.16f)
     }
     val pillBg by animateColorAsState(
@@ -392,11 +412,13 @@ internal fun AppUsageRow(
     val pillText = when (ruleMode) {
         AppRuleMode.OFF -> MaterialTheme.colorScheme.onSurfaceVariant
         AppRuleMode.TIME_BOX -> MaterialTheme.colorScheme.primary
+        AppRuleMode.DAILY_LIMIT -> MaterialTheme.colorScheme.secondary
         AppRuleMode.BLOCKED -> MaterialTheme.colorScheme.error
     }
     val pillLabel = when (ruleMode) {
         AppRuleMode.OFF -> "Off"
         AppRuleMode.TIME_BOX -> "Prompted"
+        AppRuleMode.DAILY_LIMIT -> "${dailyLimitMinutes}m limit"
         AppRuleMode.BLOCKED -> "Blocked"
     }
 
@@ -406,8 +428,8 @@ internal fun AppUsageRow(
             .heightIn(min = 56.dp)
             .clickable(
                 role = Role.Button,
-                onClickLabel = "Change ${app.appName} protection mode",
-                onClick = onCycleMode
+                onClickLabel = "Edit ${app.appName} rule",
+                onClick = onEditRule
             )
             .semantics(mergeDescendants = true) {
                 stateDescription = pillLabel
@@ -429,7 +451,7 @@ internal fun AppUsageRow(
                 color = MaterialTheme.colorScheme.onSurface
             )
             Text(
-                text = "${app.foregroundMinutes}m today",
+                text = if (app.foregroundMinutes > 0) "${app.foregroundMinutes}m today" else "Not opened today",
                 style = MaterialTheme.typography.labelSmall,
                 color = if (app.foregroundMinutes >= 60) {
                     MaterialTheme.colorScheme.error
@@ -446,6 +468,7 @@ internal fun AppUsageRow(
                 when (ruleMode) {
                     AppRuleMode.OFF -> MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
                     AppRuleMode.TIME_BOX -> MaterialTheme.colorScheme.primary.copy(alpha = 0.5f)
+                    AppRuleMode.DAILY_LIMIT -> MaterialTheme.colorScheme.secondary.copy(alpha = 0.5f)
                     AppRuleMode.BLOCKED -> MaterialTheme.colorScheme.error.copy(alpha = 0.5f)
                 }
             )
@@ -456,6 +479,233 @@ internal fun AppUsageRow(
                 color = pillText,
                 modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
             )
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun AppRuleEditorSheet(
+    app: AppUsageSummary,
+    currentMode: AppRuleMode,
+    currentDailyLimitMinutes: Int,
+    onDismiss: () -> Unit,
+    onSave: (AppRuleMode, Int) -> Unit
+) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    var selectedMode by remember(app.packageName) { mutableStateOf(currentMode) }
+    var selectedLimit by remember(app.packageName) {
+        mutableStateOf(if (currentDailyLimitMinutes > 0) currentDailyLimitMinutes else 30)
+    }
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = MaterialTheme.colorScheme.surface
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp)
+                .padding(bottom = 28.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    text = app.appName,
+                    style = MaterialTheme.typography.titleLarge,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                Text(
+                    text = if (app.foregroundMinutes > 0) "${app.foregroundMinutes}m used today" else "No usage recorded today",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+
+            listOf(
+                Triple(AppRuleMode.OFF, "Off", "No prompt or daily limit"),
+                Triple(AppRuleMode.TIME_BOX, "Time-Boxed Prompt", "Ask 2m, 5m, or 10m before opening"),
+                Triple(AppRuleMode.DAILY_LIMIT, "Daily Limit", "Block automatically once daily allowance runs out"),
+                Triple(AppRuleMode.BLOCKED, "Always Blocked", "Block opening this app immediately")
+            ).forEach { (mode, title, desc) ->
+                val isSelected = selectedMode == mode
+                Surface(
+                    onClick = { selectedMode = mode },
+                    shape = MaterialTheme.shapes.medium,
+                    color = if (isSelected) {
+                        MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)
+                    } else {
+                        MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)
+                    },
+                    border = BorderStroke(
+                        1.dp,
+                        if (isSelected) {
+                            MaterialTheme.colorScheme.primary.copy(alpha = 0.6f)
+                        } else {
+                            MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
+                        }
+                    ),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        Text(
+                            text = title,
+                            style = MaterialTheme.typography.titleMedium,
+                            color = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
+                        )
+                        Text(
+                            text = desc,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+            }
+
+            if (selectedMode == AppRuleMode.DAILY_LIMIT) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    listOf(15, 30, 45, 60).forEach { mins ->
+                        val chipSelected = selectedLimit == mins
+                        FilterChip(
+                            selected = chipSelected,
+                            onClick = { selectedLimit = mins },
+                            modifier = Modifier
+                                .weight(1f)
+                                .heightIn(min = 48.dp),
+                            label = {
+                                Text(
+                                    text = "${mins}m",
+                                    modifier = Modifier.fillMaxWidth(),
+                                    textAlign = TextAlign.Center
+                                )
+                            },
+                            shape = MaterialTheme.shapes.small,
+                            colors = FilterChipDefaults.filterChipColors(
+                                containerColor = MaterialTheme.colorScheme.surfaceVariant,
+                                selectedContainerColor = MaterialTheme.colorScheme.secondary.copy(alpha = 0.18f),
+                                selectedLabelColor = MaterialTheme.colorScheme.secondary
+                            )
+                        )
+                    }
+                }
+            }
+
+            Button(
+                onClick = { onSave(selectedMode, selectedLimit) },
+                shape = MaterialTheme.shapes.medium,
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = MaterialTheme.colorScheme.primary,
+                    contentColor = MaterialTheme.colorScheme.onPrimary
+                ),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 48.dp)
+            ) {
+                Text("Save Rule")
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun AddDistractingAppSheet(
+    distractingApps: List<AppUsageSummary>,
+    allLaunchableApps: List<AppUsageSummary>,
+    onDismiss: () -> Unit,
+    onSelectApp: (AppUsageSummary) -> Unit
+) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    var query by remember { mutableStateOf("") }
+    var showAllApps by remember { mutableStateOf(false) }
+
+    val sourceList = if (showAllApps) allLaunchableApps else distractingApps
+    val filtered = remember(sourceList, query) {
+        val q = query.trim()
+        if (q.isEmpty()) sourceList else sourceList.filter { it.appName.contains(q, ignoreCase = true) }
+    }
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = MaterialTheme.colorScheme.surface
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp)
+                .padding(bottom = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Text(
+                text = "Add App Rule",
+                style = MaterialTheme.typography.titleLarge,
+                color = MaterialTheme.colorScheme.onSurface
+            )
+
+            OutlinedTextField(
+                value = query,
+                onValueChange = { query = it },
+                placeholder = { Text("Search apps...") },
+                leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
+                singleLine = true,
+                shape = MaterialTheme.shapes.medium,
+                modifier = Modifier.fillMaxWidth()
+            )
+
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FilterChip(
+                    selected = !showAllApps,
+                    onClick = { showAllApps = false },
+                    label = { Text("Distracting") },
+                    modifier = Modifier.heightIn(min = 44.dp)
+                )
+                FilterChip(
+                    selected = showAllApps,
+                    onClick = { showAllApps = true },
+                    label = { Text("All apps") },
+                    modifier = Modifier.heightIn(min = 44.dp)
+                )
+            }
+
+            LazyColumn(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 360.dp)
+            ) {
+                items(filtered, key = { it.packageName }) { app ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 52.dp)
+                            .clickable { onSelectApp(app) }
+                            .padding(vertical = 10.dp, horizontal = 4.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = app.appName,
+                            style = MaterialTheme.typography.bodyLarge,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        if (app.foregroundMinutes > 0) {
+                            Text(
+                                text = "${app.foregroundMinutes}m today",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
+                }
+            }
         }
     }
 }

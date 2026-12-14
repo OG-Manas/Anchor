@@ -53,6 +53,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -91,6 +92,8 @@ fun MainScreen(
     val context = LocalContext.current
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     var selectedTab by rememberSaveable { mutableStateOf(AnchorTab.TODAY) }
+    var editingApp by remember { mutableStateOf<AppUsageSummary?>(null) }
+    var showAddAppSheet by remember { mutableStateOf(false) }
 
     val notificationLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
@@ -109,7 +112,8 @@ fun MainScreen(
         onSelectTab = { selectedTab = it },
         onToggleMaster = viewModel::toggleMasterProtection,
         onSelectBudget = viewModel::setShortFormDailyLimit,
-        onCycleAppRuleMode = viewModel::cycleAppRuleMode,
+        onEditAppRule = { editingApp = it },
+        onOpenAddApp = { showAddAppSheet = true },
         onResetCircuit = viewModel::resetCircuitBreaker,
         onToggleBePresent = viewModel::toggleBePresent,
         onToggleNoScroll = viewModel::toggleNoScroll,
@@ -142,6 +146,39 @@ fun MainScreen(
             onVerify = viewModel::confirmProtectedActionWithPin
         )
     }
+
+    val activeEditingApp = editingApp
+    if (activeEditingApp != null) {
+        val rule = uiState.appRulesByPackage[activeEditingApp.packageName]
+        val currentMode = when {
+            rule?.isBlocked == true -> AppRuleMode.BLOCKED
+            (rule?.dailyLimitMinutes ?: 0) > 0 -> AppRuleMode.DAILY_LIMIT
+            (rule?.breathingDelaySeconds ?: 0) > 0 -> AppRuleMode.TIME_BOX
+            else -> AppRuleMode.OFF
+        }
+        AppRuleEditorSheet(
+            app = activeEditingApp,
+            currentMode = currentMode,
+            currentDailyLimitMinutes = rule?.dailyLimitMinutes ?: 30,
+            onDismiss = { editingApp = null },
+            onSave = { mode, limitMins ->
+                editingApp = null
+                viewModel.setAppRuleConfig(activeEditingApp, mode, limitMins)
+            }
+        )
+    }
+
+    if (showAddAppSheet) {
+        AddDistractingAppSheet(
+            distractingApps = uiState.distractingApps,
+            allLaunchableApps = uiState.allLaunchableApps,
+            onDismiss = { showAddAppSheet = false },
+            onSelectApp = { selected ->
+                showAddAppSheet = false
+                editingApp = selected
+            }
+        )
+    }
 }
 
 @Composable
@@ -151,7 +188,8 @@ private fun MainScreenContent(
     onSelectTab: (AnchorTab) -> Unit,
     onToggleMaster: (Boolean) -> Unit,
     onSelectBudget: (Int) -> Unit,
-    onCycleAppRuleMode: (AppUsageSummary) -> Unit,
+    onEditAppRule: (AppUsageSummary) -> Unit,
+    onOpenAddApp: () -> Unit,
     onResetCircuit: () -> Unit,
     onToggleBePresent: (Boolean) -> Unit,
     onToggleNoScroll: (Boolean) -> Unit,
@@ -232,7 +270,8 @@ private fun MainScreenContent(
                         onToggleBlockWholeTikTok = onToggleBlockWholeTikTok,
                         onToggleStrict = onToggleStrict,
                         onOpenPinSetup = onOpenPinSetup,
-                        onCycleAppRuleMode = onCycleAppRuleMode,
+                        onEditAppRule = onEditAppRule,
+                        onOpenAddApp = onOpenAddApp,
                         onOpenSystemTab = { onSelectTab(AnchorTab.SYSTEM) }
                     )
 
@@ -389,13 +428,15 @@ private fun TodayTab(
                                 val rule = uiState.appRulesByPackage[app.packageName]
                                 val ruleMode = when {
                                     rule?.isBlocked == true -> AppRuleMode.BLOCKED
+                                    (rule?.dailyLimitMinutes ?: 0) > 0 -> AppRuleMode.DAILY_LIMIT
                                     (rule?.breathingDelaySeconds ?: 0) > 0 -> AppRuleMode.TIME_BOX
                                     else -> AppRuleMode.OFF
                                 }
                                 AppUsageInsightRow(
                                     app = app,
                                     maxMinutes = maxMinutes,
-                                    ruleMode = ruleMode
+                                    ruleMode = ruleMode,
+                                    dailyLimitMinutes = rule?.dailyLimitMinutes ?: 0
                                 )
                                 if (index < topFour.lastIndex) {
                                     HorizontalDivider(
@@ -424,7 +465,8 @@ private fun RulesTab(
     onToggleBlockWholeTikTok: (Boolean) -> Unit,
     onToggleStrict: (Boolean) -> Unit,
     onOpenPinSetup: () -> Unit,
-    onCycleAppRuleMode: (AppUsageSummary) -> Unit,
+    onEditAppRule: (AppUsageSummary) -> Unit,
+    onOpenAddApp: () -> Unit,
     onOpenSystemTab: () -> Unit
 ) {
     LazyColumn(
@@ -527,45 +569,40 @@ private fun RulesTab(
         }
 
         item(key = "app_timebox_list") {
+            val appList = uiState.distractingApps.ifEmpty { uiState.topApps }
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Text(
-                        text = "App Controls",
-                        style = MaterialTheme.typography.titleLarge,
-                        color = MaterialTheme.colorScheme.onBackground
-                    )
-                    Text(
-                        text = "Tap an app to cycle: Off \u2192 Prompted \u2192 Blocked",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        Text(
+                            text = "App Controls",
+                            style = MaterialTheme.typography.titleLarge,
+                            color = MaterialTheme.colorScheme.onBackground
+                        )
+                        Text(
+                            text = "Distracting apps \u2022 Tap to set Prompt, Limit, or Block",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    TextButton(
+                        onClick = onOpenAddApp,
+                        modifier = Modifier.heightIn(min = 48.dp)
+                    ) {
+                        Text("Add app", color = MaterialTheme.colorScheme.primary)
+                    }
                 }
 
-                if (!uiState.permissions.usageAccessGranted) {
-                    AnchorCard {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 18.dp, vertical = 14.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text(
-                                text = "Grant Usage Access to pick apps",
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.weight(1f)
-                            )
-                            TextButton(
-                                onClick = onOpenSystemTab,
-                                modifier = Modifier.heightIn(min = 48.dp)
-                            ) {
-                                Text("Setup", color = MaterialTheme.colorScheme.primary)
-                            }
-                        }
-                    }
-                } else if (uiState.topApps.isEmpty()) {
+                if (appList.isEmpty()) {
                     AnchorCard {
                         Text(
-                            text = "No app activity recorded yet today.",
+                            text = "No distracting apps detected yet. Tap \"Add app\" to pick one.",
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.padding(18.dp)
@@ -574,19 +611,21 @@ private fun RulesTab(
                 } else {
                     AnchorCard {
                         Column(modifier = Modifier.padding(vertical = 4.dp)) {
-                            uiState.topApps.forEachIndexed { index, app ->
+                            appList.forEachIndexed { index, app ->
                                 val rule = uiState.appRulesByPackage[app.packageName]
                                 val ruleMode = when {
                                     rule?.isBlocked == true -> AppRuleMode.BLOCKED
+                                    (rule?.dailyLimitMinutes ?: 0) > 0 -> AppRuleMode.DAILY_LIMIT
                                     (rule?.breathingDelaySeconds ?: 0) > 0 -> AppRuleMode.TIME_BOX
                                     else -> AppRuleMode.OFF
                                 }
                                 AppUsageRow(
                                     app = app,
                                     ruleMode = ruleMode,
-                                    onCycleMode = { onCycleAppRuleMode(app) }
+                                    dailyLimitMinutes = rule?.dailyLimitMinutes ?: 0,
+                                    onEditRule = { onEditAppRule(app) }
                                 )
-                                if (index < uiState.topApps.lastIndex) {
+                                if (index < appList.lastIndex) {
                                     HorizontalDivider(
                                         modifier = Modifier.padding(horizontal = 18.dp),
                                         color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
@@ -910,7 +949,8 @@ private fun MainScreenDarkPreview() {
             onSelectTab = {},
             onToggleMaster = {},
             onSelectBudget = {},
-            onCycleAppRuleMode = {},
+            onEditAppRule = {},
+            onOpenAddApp = {},
             onResetCircuit = {},
             onToggleBePresent = {},
             onToggleNoScroll = {},
@@ -937,7 +977,8 @@ private fun MainScreenLightPreview() {
             onSelectTab = {},
             onToggleMaster = {},
             onSelectBudget = {},
-            onCycleAppRuleMode = {},
+            onEditAppRule = {},
+            onOpenAddApp = {},
             onResetCircuit = {},
             onToggleBePresent = {},
             onToggleNoScroll = {},

@@ -26,6 +26,7 @@ import kotlinx.coroutines.launch
 enum class AppRuleMode {
     OFF,
     TIME_BOX,
+    DAILY_LIMIT,
     BLOCKED
 }
 
@@ -38,7 +39,11 @@ sealed interface ProtectedAction {
     data object DisableWholeTikTok : ProtectedAction
     data object UpdatePin : ProtectedAction
     data class ChangeShortFormLimit(val minutes: Int) : ProtectedAction
-    data class RelaxAppRule(val app: AppUsageSummary, val targetMode: AppRuleMode) : ProtectedAction
+    data class RelaxAppRule(
+        val app: AppUsageSummary,
+        val targetMode: AppRuleMode,
+        val dailyLimitMinutes: Int
+    ) : ProtectedAction
 }
 
 @Immutable
@@ -47,6 +52,8 @@ data class DashboardUiState(
     val permissions: PermissionHealthState = PermissionHealthState(),
     val monitorState: LiveMonitorState = LiveMonitorState(),
     val topApps: List<AppUsageSummary> = emptyList(),
+    val distractingApps: List<AppUsageSummary> = emptyList(),
+    val allLaunchableApps: List<AppUsageSummary> = emptyList(),
     val appRulesByPackage: Map<String, AppRuleEntity> = emptyMap(),
     val circuitBreakerTripped: Boolean = false,
     val pinFeedback: String? = null,
@@ -64,6 +71,8 @@ class MainScreenViewModel(application: Application) : AndroidViewModel(applicati
 
     private val _permissions = MutableStateFlow(PermissionHealthChecker.checkAll(app))
     private val _topApps = MutableStateFlow<List<AppUsageSummary>>(emptyList())
+    private val _distractingApps = MutableStateFlow<List<AppUsageSummary>>(emptyList())
+    private val _allLaunchableApps = MutableStateFlow<List<AppUsageSummary>>(emptyList())
     private val _circuitTripped = MutableStateFlow(SafetyGuard.isCircuitBreakerTripped(app))
     private val _pinFeedback = MutableStateFlow<String?>(null)
     private val _pendingAction = MutableStateFlow<ProtectedAction?>(null)
@@ -86,6 +95,10 @@ class MainScreenViewModel(application: Application) : AndroidViewModel(applicati
         )
     }
 
+    private val appCatalogFlow = combine(_distractingApps, _allLaunchableApps) { distracting, all ->
+        distracting to all
+    }
+
     private val uiExtrasFlow = combine(
         _circuitTripped,
         _pinFeedback,
@@ -96,8 +109,10 @@ class MainScreenViewModel(application: Application) : AndroidViewModel(applicati
         UiExtras(tripped, pinFeedback, pendingAction, verifyError, showPinSetup)
     }
 
-    val uiState: StateFlow<DashboardUiState> = combine(baseStateFlow, uiExtrasFlow) { base, extras ->
+    val uiState: StateFlow<DashboardUiState> = combine(baseStateFlow, appCatalogFlow, uiExtrasFlow) { base, catalog, extras ->
         base.copy(
+            distractingApps = catalog.first,
+            allLaunchableApps = catalog.second,
             circuitBreakerTripped = extras.circuitTripped,
             pinFeedback = extras.pinFeedback,
             pendingProtectedAction = extras.pendingAction,
@@ -119,12 +134,28 @@ class MainScreenViewModel(application: Application) : AndroidViewModel(applicati
         _permissions.value = currentPermissions
         _circuitTripped.value = SafetyGuard.isCircuitBreakerTripped(app)
 
-        if (currentPermissions.usageAccessGranted) {
-            viewModelScope.launch(Dispatchers.IO) {
-                _topApps.value = usageStatsHelper.getTodayTopApps(limit = 8)
+        viewModelScope.launch(Dispatchers.IO) {
+            val usageByPkg = if (currentPermissions.usageAccessGranted) {
+                usageStatsHelper.getTodayUsageMillisByPackage()
+            } else {
+                emptyMap()
             }
-        } else {
-            _topApps.value = emptyList()
+            val savedRulePackages = uiState.value.appRulesByPackage.keys
+            _topApps.value = if (currentPermissions.usageAccessGranted) {
+                usageStatsHelper.getTodayTopApps(limit = 8, usageByPkg = usageByPkg)
+            } else {
+                emptyList()
+            }
+            _distractingApps.value = usageStatsHelper.getDistractingApps(
+                savedRulePackages = savedRulePackages,
+                usageByPkg = usageByPkg,
+                includeAllLaunchable = false
+            )
+            _allLaunchableApps.value = usageStatsHelper.getDistractingApps(
+                savedRulePackages = savedRulePackages,
+                usageByPkg = usageByPkg,
+                includeAllLaunchable = true
+            )
         }
     }
 
@@ -178,41 +209,35 @@ class MainScreenViewModel(application: Application) : AndroidViewModel(applicati
         viewModelScope.launch { preferences.setNodeInspectorEnabled(enabled) }
     }
 
-    fun toggleTimeBoxedPromptForApp(appSummary: AppUsageSummary, enabled: Boolean) {
-        setAppRuleMode(appSummary, if (enabled) AppRuleMode.TIME_BOX else AppRuleMode.OFF)
-    }
-
-    fun cycleAppRuleMode(appSummary: AppUsageSummary) {
+    fun setAppRuleConfig(
+        appSummary: AppUsageSummary,
+        targetMode: AppRuleMode,
+        dailyLimitMinutes: Int = 30
+    ) {
         val existing = uiState.value.appRulesByPackage[appSummary.packageName]
         val currentMode = when {
             existing?.isBlocked == true -> AppRuleMode.BLOCKED
+            (existing?.dailyLimitMinutes ?: 0) > 0 -> AppRuleMode.DAILY_LIMIT
             (existing?.breathingDelaySeconds ?: 0) > 0 -> AppRuleMode.TIME_BOX
             else -> AppRuleMode.OFF
         }
-        val nextMode = when (currentMode) {
-            AppRuleMode.OFF -> AppRuleMode.TIME_BOX
-            AppRuleMode.TIME_BOX -> AppRuleMode.BLOCKED
-            AppRuleMode.BLOCKED -> AppRuleMode.OFF
-        }
-        setAppRuleMode(appSummary, nextMode)
-    }
+        val currentLimit = existing?.dailyLimitMinutes ?: 0
+        val effectiveLimit = if (targetMode == AppRuleMode.DAILY_LIMIT) dailyLimitMinutes.coerceAtLeast(1) else 0
+        val isRelaxing = targetMode.ordinal < currentMode.ordinal ||
+            (targetMode == AppRuleMode.DAILY_LIMIT && currentMode == AppRuleMode.DAILY_LIMIT && effectiveLimit > currentLimit)
 
-    fun setAppRuleMode(appSummary: AppUsageSummary, targetMode: AppRuleMode) {
-        val existing = uiState.value.appRulesByPackage[appSummary.packageName]
-        val currentMode = when {
-            existing?.isBlocked == true -> AppRuleMode.BLOCKED
-            (existing?.breathingDelaySeconds ?: 0) > 0 -> AppRuleMode.TIME_BOX
-            else -> AppRuleMode.OFF
-        }
-        val isRelaxing = targetMode.ordinal < currentMode.ordinal
         if (isRelaxing && uiState.value.settings.strictModeEnabled) {
-            requestPinFor(ProtectedAction.RelaxAppRule(appSummary, targetMode))
+            requestPinFor(ProtectedAction.RelaxAppRule(appSummary, targetMode, effectiveLimit))
             return
         }
-        applyAppRuleMode(appSummary, targetMode)
+        applyAppRuleConfig(appSummary, targetMode, effectiveLimit)
     }
 
-    private fun applyAppRuleMode(appSummary: AppUsageSummary, targetMode: AppRuleMode) {
+    private fun applyAppRuleConfig(
+        appSummary: AppUsageSummary,
+        targetMode: AppRuleMode,
+        dailyLimitMinutes: Int
+    ) {
         viewModelScope.launch(Dispatchers.IO) {
             val existing = dao.getRule(appSummary.packageName)
             val updated = (existing ?: AppRuleEntity(
@@ -220,6 +245,7 @@ class MainScreenViewModel(application: Application) : AndroidViewModel(applicati
                 appName = appSummary.appName
             )).copy(
                 isBlocked = targetMode == AppRuleMode.BLOCKED,
+                dailyLimitMinutes = if (targetMode == AppRuleMode.DAILY_LIMIT) dailyLimitMinutes else 0,
                 breathingDelaySeconds = if (targetMode == AppRuleMode.TIME_BOX) 5 else 0,
                 updatedAtMillis = System.currentTimeMillis()
             )
@@ -227,6 +253,7 @@ class MainScreenViewModel(application: Application) : AndroidViewModel(applicati
             if (targetMode != AppRuleMode.TIME_BOX) {
                 preferences.clearTimeBoxUnlock(appSummary.packageName)
             }
+            refreshHealthAndUsage()
         }
     }
 
@@ -280,7 +307,7 @@ class MainScreenViewModel(application: Application) : AndroidViewModel(applicati
                 ProtectedAction.DisableWholeTikTok -> preferences.setBlockWholeTikTokEnabled(false)
                 ProtectedAction.UpdatePin -> _showPinSetup.value = true
                 is ProtectedAction.ChangeShortFormLimit -> preferences.setShortFormDailyLimitMinutes(action.minutes)
-                is ProtectedAction.RelaxAppRule -> applyAppRuleMode(action.app, action.targetMode)
+                is ProtectedAction.RelaxAppRule -> applyAppRuleConfig(action.app, action.targetMode, action.dailyLimitMinutes)
             }
         }
     }

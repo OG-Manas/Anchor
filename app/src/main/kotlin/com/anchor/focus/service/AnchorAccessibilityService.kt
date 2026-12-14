@@ -65,6 +65,9 @@ class AnchorAccessibilityService : AccessibilityService() {
     private var pendingShortFormSeconds: Int = 0
 
     private val timeBoxedUnlockUntilMillis = ConcurrentHashMap<String, Long>()
+    private val cachedAppUsageMillis = ConcurrentHashMap<String, Long>()
+    @Volatile
+    private var lastUsageRefreshMillis: Long = 0L
     private var tickerJob: Job? = null
 
     override fun onServiceConnected() {
@@ -179,25 +182,29 @@ class AnchorAccessibilityService : AccessibilityService() {
     private fun handleBePresentRule(pkg: String, settings: AnchorSettings) {
         val rule = appRulesByPackage[pkg] ?: return
         val enforceBlock = rule.isBlocked
+        val dailyLimitMillis = if (rule.dailyLimitMinutes > 0) rule.dailyLimitMinutes * 60_000L else 0L
+        val usedTodayMillis = cachedAppUsageMillis[pkg] ?: 0L
+        val dailyLimitReached = dailyLimitMillis > 0L && usedTodayMillis >= dailyLimitMillis
         val enforcePrompt = settings.bePresentEnabled && rule.breathingDelaySeconds > 0
-        if (!enforceBlock && !enforcePrompt) return
+        if (!enforceBlock && !dailyLimitReached && !enforcePrompt) return
 
-        if (!enforceBlock) {
+        val hardBlocked = enforceBlock || dailyLimitReached
+        if (!hardBlocked) {
             val unlockedUntil = timeBoxedUnlockUntilMillis[pkg] ?: settings.timeBoxUnlocks[pkg] ?: 0L
             if (System.currentTimeMillis() < unlockedUntil) return
         }
 
         mainHandler.post {
             if (overlayManager.isShowing()) return@post
-            val subtitle = if (enforceBlock) {
-                "This app is blocked by your Focus Rules."
-            } else {
-                "How long do you need ${rule.appName}?"
+            val subtitle = when {
+                enforceBlock -> "This app is blocked by your Focus Rules."
+                dailyLimitReached -> "Daily ${rule.dailyLimitMinutes}m limit reached for ${rule.appName}."
+                else -> "How long do you need ${rule.appName}?"
             }
             overlayManager.showTimeBoxedPrompt(
                 appName = rule.appName,
                 subtitle = subtitle,
-                allowTimeBoxedUnlocks = !enforceBlock,
+                allowTimeBoxedUnlocks = !hardBlocked,
                 onUnlockMinutes = { mins ->
                     val until = System.currentTimeMillis() + (mins * 60_000L)
                     timeBoxedUnlockUntilMillis[pkg] = until
@@ -232,9 +239,26 @@ class AnchorAccessibilityService : AccessibilityService() {
                     continue
                 }
 
-                // 1. Check expired Time-Boxed Unlock for active foreground app
+                // 1. Check expired Time-Boxed Unlock & per-app Daily Limit for active foreground app
                 val activePkg = lastPackage
                 if (activePkg != null) {
+                    val activeRule = appRulesByPackage[activePkg]
+                    if (activeRule != null && activeRule.dailyLimitMinutes > 0 && !activeRule.isBlocked) {
+                        val nowMs = System.currentTimeMillis()
+                        if (nowMs - lastUsageRefreshMillis >= 15_000L) {
+                            lastUsageRefreshMillis = nowMs
+                            val snapshot = app.usageStatsHelper.getTodayUsageMillisByPackage()
+                            cachedAppUsageMillis.clear()
+                            cachedAppUsageMillis.putAll(snapshot)
+                        } else {
+                            cachedAppUsageMillis[activePkg] = (cachedAppUsageMillis[activePkg] ?: 0L) + 1_000L
+                        }
+                        val limitMs = activeRule.dailyLimitMinutes * 60_000L
+                        if ((cachedAppUsageMillis[activePkg] ?: 0L) >= limitMs) {
+                            handleBePresentRule(activePkg, settings)
+                        }
+                    }
+
                     val unlockUntil = timeBoxedUnlockUntilMillis[activePkg]
                     if (unlockUntil != null && System.currentTimeMillis() >= unlockUntil) {
                         timeBoxedUnlockUntilMillis.remove(activePkg)
