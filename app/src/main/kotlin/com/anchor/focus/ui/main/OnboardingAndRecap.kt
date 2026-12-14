@@ -240,7 +240,7 @@ internal fun WeeklyRecapDialog(
     val totalWeekMillis = week.sumOf { it.actualScreenTimeMillis }
     val activeDays = week.count { it.actualScreenTimeMillis > 0L }.coerceAtLeast(1)
     val avgDailyMins = ((totalWeekMillis / activeDays) / 60_000L).toInt()
-    val totalReclaimedMins = week.sumOf { it.estimatedReclaimedSeconds } / 60
+    val totalReclaimedMins = week.sumOf { it.estimatedReclaimedSeconds ?: 0 } / 60
     val bestDay = week.filter { it.actualScreenTimeMillis > 0L }.minByOrNull { it.actualScreenTimeMillis }
     val topApp = uiState.topApps.firstOrNull()
 

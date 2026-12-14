@@ -42,6 +42,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.dp
 import com.anchor.focus.data.reclaim.ReclaimCalculator
+import com.anchor.focus.ui.design.AnchorCard
 import com.anchor.focus.ui.theme.ThemeMode
 
 @Composable
@@ -105,7 +106,11 @@ internal fun YouTab(
                         Text("Weekly Recap", color = MaterialTheme.colorScheme.primary)
                     }
                 }
-                WeeklyReclaimChartCard(weeklyStats = uiState.weeklyStats)
+                WeeklyReclaimInsightsCard(
+                    weeklyStats = uiState.weeklyStats,
+                    usageLogsByDate = uiState.usageLogsByDate,
+                    appDisplayNames = uiState.appDisplayNames
+                )
             }
         }
 

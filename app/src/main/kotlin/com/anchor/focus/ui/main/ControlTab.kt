@@ -21,6 +21,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.anchor.focus.data.usage.AppUsageSummary
+import com.anchor.focus.ui.design.AnchorCard
 
 @Composable
 internal fun ControlTab(

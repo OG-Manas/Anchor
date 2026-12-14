@@ -5,15 +5,13 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.material3.AlertDialog
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.QueryStats
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -21,8 +19,15 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.unit.dp
 import com.anchor.focus.data.usage.AppUsageSummary
+import com.anchor.focus.ui.design.AnchorButton
+import com.anchor.focus.ui.design.AnchorButtonVariant
+import com.anchor.focus.ui.design.AnchorCard
+import com.anchor.focus.ui.design.AnchorDialog
+import com.anchor.focus.ui.design.AnchorEmptyState
+import com.anchor.focus.ui.design.AnchorSectionHeader
+import com.anchor.focus.ui.design.AnchorTopBar
+import com.anchor.focus.ui.theme.AnchorSpacing
 import java.time.LocalDate
 import java.time.LocalTime
 import java.time.format.DateTimeFormatter
@@ -32,6 +37,7 @@ import java.util.Locale
 internal fun TodayTab(
     uiState: DashboardUiState,
     onToggleMaster: (Boolean) -> Unit,
+    onSetDailyScreenTimeGoal: (Int) -> Unit,
     onEditAppRule: (AppUsageSummary) -> Unit,
     onResetCircuit: () -> Unit,
     onOpenControlTab: () -> Unit,
@@ -52,52 +58,42 @@ internal fun TodayTab(
         LocalDate.now().format(DateTimeFormatter.ofPattern("EEEE, MMM d", Locale.getDefault()))
     }
     val todayNightMillis = uiState.weeklyStats.lastOrNull()?.nightScreenTimeMillis ?: 0L
+    val sortedTopApps = remember(uiState.topApps) {
+        uiState.topApps.sortedByDescending { it.foregroundMillis }.take(5)
+    }
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(horizontal = 20.dp, vertical = 20.dp),
-        verticalArrangement = Arrangement.spacedBy(22.dp)
+        contentPadding = PaddingValues(horizontal = AnchorSpacing.lg, vertical = AnchorSpacing.lg),
+        verticalArrangement = Arrangement.spacedBy(AnchorSpacing.lg)
     ) {
-        item(key = "today_header") {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Text(
-                        text = greeting,
-                        style = MaterialTheme.typography.headlineMedium,
-                        color = MaterialTheme.colorScheme.onBackground
-                    )
-                    Text(
-                        text = todayLabel,
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+        item(key = "today_header", contentType = "header") {
+            AnchorTopBar(
+                title = greeting,
+                subtitle = todayLabel,
+                trailingContent = {
+                    ProtectionStatusPill(
+                        status = uiState.protectionStatus,
+                        onClick = {
+                            when (uiState.protectionStatus) {
+                                ProtectionStatus.NEEDS_ATTENTION -> onOpenYouTab()
+                                ProtectionStatus.INACTIVE -> {
+                                    if (!uiState.permissions.allCoreGranted) {
+                                        onOpenYouTab()
+                                    } else {
+                                        onToggleMaster(true)
+                                    }
+                                }
+                                ProtectionStatus.ACTIVE -> onOpenControlTab()
+                            }
+                        }
                     )
                 }
-
-                ProtectionStatusPill(
-                    status = uiState.protectionStatus,
-                    onClick = {
-                        when (uiState.protectionStatus) {
-                            ProtectionStatus.NEEDS_ATTENTION -> onOpenYouTab()
-                            ProtectionStatus.INACTIVE -> {
-                                if (!uiState.permissions.allCoreGranted) {
-                                    onOpenYouTab()
-                                } else {
-                                    onToggleMaster(true)
-                                }
-                            }
-                            ProtectionStatus.ACTIVE -> onOpenControlTab()
-                        }
-                    }
-                )
-            }
+            )
         }
 
         if (uiState.circuitBreakerTripped) {
-            item(key = "circuit_breaker_banner") {
+            item(key = "circuit_breaker_banner", contentType = "banner") {
                 WarningBanner(
                     title = "Protection paused",
                     subtitle = "Safety breaker triggered after rapid crashes",
@@ -108,7 +104,7 @@ internal fun TodayTab(
         }
 
         if (!uiState.permissions.allCoreGranted) {
-            item(key = "setup_banner") {
+            item(key = "setup_banner", contentType = "banner") {
                 WarningBanner(
                     title = "Finish setup (${uiState.permissions.coreReadyCount}/3)",
                     subtitle = "BePresent & NoScroll require remaining permissions",
@@ -118,7 +114,8 @@ internal fun TodayTab(
             }
         }
 
-        item(key = "reclaim_orb") {
+        // A. Reclaimed Time
+        item(key = "reclaim_orb", contentType = "reclaim_orb") {
             ReclaimedTimeOrbCard(
                 overview = uiState.reclaimOverview,
                 comparisonUnit = uiState.settings.comparisonUnit,
@@ -126,7 +123,8 @@ internal fun TodayTab(
             )
         }
 
-        item(key = "screen_time_summary") {
+        // B. Screen Time Summary
+        item(key = "screen_time_summary", contentType = "stat_card") {
             ScreenTimeSummaryCard(
                 usageAccessGranted = uiState.permissions.usageAccessGranted,
                 overview = uiState.reclaimOverview,
@@ -136,67 +134,52 @@ internal fun TodayTab(
             )
         }
 
-        item(key = "most_used_today") {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = "Most Used Today",
-                        style = MaterialTheme.typography.titleLarge,
-                        color = MaterialTheme.colorScheme.onBackground
-                    )
-                    if (uiState.permissions.usageAccessGranted && uiState.topApps.isNotEmpty()) {
-                        TextButton(
-                            onClick = onOpenControlTab,
-                            modifier = Modifier.heightIn(min = 48.dp)
-                        ) {
-                            Text("Control", color = MaterialTheme.colorScheme.primary)
-                        }
-                    }
-                }
+        // C. Daily Screen-Time Goal
+        item(key = "daily_screen_time_goal", contentType = "goal_card") {
+            DailyScreenTimeGoalCard(
+                usageAccessGranted = uiState.permissions.usageAccessGranted,
+                actualScreenTimeMillis = uiState.reclaimOverview.actualScreenTimeMillis,
+                goalMinutes = uiState.settings.dailyScreenTimeGoalMinutes,
+                progress = uiState.reclaimOverview.screenTimeGoalProgress,
+                isOverGoal = uiState.reclaimOverview.isOverScreenTimeGoal,
+                onSelectGoalMinutes = onSetDailyScreenTimeGoal
+            )
+        }
+
+        // D. Most Used Today
+        item(key = "most_used_today", contentType = "app_list") {
+            Column(verticalArrangement = Arrangement.spacedBy(AnchorSpacing.md)) {
+                AnchorSectionHeader(
+                    title = "Most Used Today",
+                    actionLabel = if (uiState.permissions.usageAccessGranted && sortedTopApps.isNotEmpty()) {
+                        "Control"
+                    } else {
+                        null
+                    },
+                    onAction = onOpenControlTab
+                )
 
                 if (!uiState.permissions.usageAccessGranted) {
-                    AnchorCard {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 18.dp, vertical = 14.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text(
-                                text = "Unavailable \u2014 Enable Usage Access to view top apps",
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.weight(1f)
-                            )
-                            TextButton(
-                                onClick = onOpenYouTab,
-                                modifier = Modifier.heightIn(min = 48.dp)
-                            ) {
-                                Text("Enable", color = MaterialTheme.colorScheme.primary)
-                            }
-                        }
-                    }
-                } else if (uiState.topApps.isEmpty()) {
-                    AnchorCard {
-                        Text(
-                            text = "No app activity recorded yet today.",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(18.dp)
-                        )
-                    }
+                    AnchorEmptyState(
+                        title = "App breakdown unavailable",
+                        message = "Enable Usage Access to view time spent and open counts per app.",
+                        icon = Icons.Rounded.QueryStats,
+                        actionLabel = "Enable",
+                        onAction = onOpenYouTab
+                    )
+                } else if (sortedTopApps.isEmpty()) {
+                    AnchorEmptyState(
+                        title = "No app activity yet",
+                        message = "Apps used today will appear here sorted by duration."
+                    )
                 } else {
-                    val topFive = uiState.topApps.take(5)
-                    val maxMinutes = topFive.maxOfOrNull { it.foregroundMinutes } ?: 1
+                    val maxMinutes = sortedTopApps.maxOfOrNull { it.foregroundMinutes } ?: 1
                     val totalTracked = uiState.reclaimOverview.actualScreenTimeMillis
-                        .coerceAtLeast(topFive.sumOf { it.foregroundMillis })
+                        .coerceAtLeast(sortedTopApps.sumOf { it.foregroundMillis })
 
                     AnchorCard {
-                        Column(modifier = Modifier.padding(vertical = 4.dp)) {
-                            topFive.forEachIndexed { index, app ->
+                        Column(modifier = Modifier.padding(vertical = AnchorSpacing.xs)) {
+                            sortedTopApps.forEachIndexed { index, app ->
                                 val rule = uiState.appRulesByPackage[app.packageName]
                                 val ruleMode = when {
                                     rule?.isBlocked == true -> AppRuleMode.BLOCKED
@@ -212,9 +195,9 @@ internal fun TodayTab(
                                     dailyLimitMinutes = rule?.dailyLimitMinutes ?: 0,
                                     onClick = { onEditAppRule(app) }
                                 )
-                                if (index < topFive.lastIndex) {
+                                if (index < sortedTopApps.lastIndex) {
                                     HorizontalDivider(
-                                        modifier = Modifier.padding(horizontal = 18.dp),
+                                        modifier = Modifier.padding(horizontal = AnchorSpacing.lg),
                                         color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
                                     )
                                 }
@@ -225,29 +208,45 @@ internal fun TodayTab(
             }
         }
 
-        item(key = "anchor_activity") {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text(
-                    text = "Anchor Activity",
-                    style = MaterialTheme.typography.titleLarge,
-                    color = MaterialTheme.colorScheme.onBackground
+        // Weekly Reclaim Insights
+        item(key = "weekly_reclaim_insights", contentType = "weekly_chart") {
+            Column(verticalArrangement = Arrangement.spacedBy(AnchorSpacing.md)) {
+                AnchorSectionHeader(
+                    title = "Weekly Insights",
+                    subtitle = "Tap any day to inspect actual time, goal status & estimates"
                 )
-                AnchorActivityCard(interventions = uiState.todayInterventions.take(4))
+                WeeklyReclaimInsightsCard(
+                    weeklyStats = uiState.weeklyStats,
+                    usageLogsByDate = uiState.usageLogsByDate,
+                    appDisplayNames = uiState.appDisplayNames
+                )
             }
         }
 
-        item(key = "today_suggestion") {
+        // E. Anchor Activity Timeline (BePresent + NoScroll + Focus sessions)
+        item(key = "anchor_activity", contentType = "timeline") {
+            Column(verticalArrangement = Arrangement.spacedBy(AnchorSpacing.md)) {
+                AnchorSectionHeader(title = "Anchor Activity")
+                AnchorActivityCard(
+                    interventions = uiState.todayInterventions,
+                    focusSessions = uiState.completedFocusToday
+                )
+            }
+        }
+
+        // Gentle Suggestion Footer
+        item(key = "today_suggestion", contentType = "suggestion") {
             val suggestionText = when {
                 uiState.completedFocusToday.isEmpty() ->
                     "Ready for quiet time? Try a 25-minute Focus session for what matters most today."
-                uiState.reclaimOverview.goalProgress >= 1f ->
-                    "You've met your daily Reclaim goal. Consider a Rest break away from the screen."
+                uiState.reclaimOverview.reclaimGoalProgress >= 1f ->
+                    "You've met your daily Reclaim target. Consider a Rest break away from the screen."
                 else ->
                     "Small pauses add up. Keep BePresent on for apps you tend to open automatically."
             }
             AnchorCard {
                 Row(
-                    modifier = Modifier.padding(horizontal = 18.dp, vertical = 14.dp),
+                    modifier = Modifier.padding(horizontal = AnchorSpacing.lg, vertical = AnchorSpacing.base),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
@@ -255,41 +254,38 @@ internal fun TodayTab(
                         text = suggestionText,
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.weight(1f).padding(end = 8.dp)
+                        modifier = Modifier
+                            .weight(1f)
+                            .padding(end = AnchorSpacing.sm)
                     )
-                    TextButton(
+                    AnchorButton(
+                        text = "Focus",
                         onClick = onOpenFocusTab,
-                        modifier = Modifier.heightIn(min = 48.dp)
-                    ) {
-                        Text("Focus", color = MaterialTheme.colorScheme.primary)
-                    }
+                        variant = AnchorButtonVariant.TEXT
+                    )
                 }
             }
         }
     }
 
     if (showMethodologyDialog) {
-        AlertDialog(
+        AnchorDialog(
+            title = "How Reclaim Is Estimated",
             onDismissRequest = { showMethodologyDialog = false },
-            containerColor = MaterialTheme.colorScheme.surface,
-            title = { Text("How Reclaim Is Estimated") },
-            text = {
-                Text(
-                    text = "Reclaimed time is a conservative estimate, not a measured screen-time deduction.\n\n" +
-                        "\u2022 Stepping back from a BePresent prompt adds +5m.\n" +
-                        "\u2022 Stepping back from a NoScroll boundary adds +7m.\n" +
-                        "\u2022 Completed Focus sessions (5m+) count actual focused minutes.\n" +
-                        "\u2022 Continuing into an app adds 0m.\n\n" +
-                        "Actual screen time is tracked separately from Android Usage Events.",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            },
-            confirmButton = {
-                TextButton(onClick = { showMethodologyDialog = false }) {
-                    Text("Got it", color = MaterialTheme.colorScheme.primary)
-                }
-            }
-        )
+            confirmLabel = "Got it",
+            onConfirm = { showMethodologyDialog = false },
+            dismissLabel = null
+        ) {
+            Text(
+                text = "Reclaimed time is a conservative estimate, never a proven deduction from actual screen time.\n\n" +
+                    "\u2022 Stepping back from a BePresent doorway prompt adds +5m.\n" +
+                    "\u2022 Stepping back from a NoScroll boundary adds +7m.\n" +
+                    "\u2022 Completed Focus sessions (5m+) count focused minutes.\n" +
+                    "\u2022 Continuing into an app adds 0m.\n\n" +
+                    "Actual screen time is tracked separately from Android Usage Events.",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
     }
 }

@@ -42,10 +42,11 @@ data class AnchorSettings(
     val hasPinConfigured: Boolean = false,
     val failedPinAttempts: Int = 0,
     val pinLockedUntilMillis: Long = 0L,
-    val darkTheme: Boolean = true,
-    val themeMode: ThemeMode = ThemeMode.DARK,
+    val darkTheme: Boolean = false,
+    val themeMode: ThemeMode = ThemeMode.SYSTEM,
     val hasCompletedRealityCheck: Boolean = false,
     val dailyReclaimGoalMinutes: Int = 30,
+    val dailyScreenTimeGoalMinutes: Int = 120,
     val comparisonUnit: ReclaimCalculator.ComparisonUnit = ReclaimCalculator.ComparisonUnit.READING,
     val shortFormDailyLimitMinutes: Int = 5,
     val shortFormUsedSecondsToday: Int = 0,
@@ -83,6 +84,7 @@ class AnchorPreferences(private val context: Context) {
         val THEME_MODE = stringPreferencesKey("theme_mode")
         val HAS_COMPLETED_REALITY_CHECK = booleanPreferencesKey("has_completed_reality_check")
         val DAILY_RECLAIM_GOAL_MINUTES = intPreferencesKey("daily_reclaim_goal_minutes")
+        val DAILY_SCREEN_TIME_GOAL_MINUTES = intPreferencesKey("daily_screen_time_goal_minutes")
         val COMPARISON_UNIT = stringPreferencesKey("reclaim_comparison_unit")
         val SHORT_FORM_LIMIT_MINUTES = intPreferencesKey("short_form_daily_limit_minutes")
         val SHORT_FORM_USED_SECONDS = intPreferencesKey("short_form_used_seconds_today")
@@ -99,10 +101,11 @@ class AnchorPreferences(private val context: Context) {
         val today = LocalDate.now().toString()
         val storedDate = prefs[Keys.SHORT_FORM_DATE_KEY].orEmpty()
         val usedSeconds = if (storedDate == today) prefs[Keys.SHORT_FORM_USED_SECONDS] ?: 0 else 0
-        val legacyDark = prefs[Keys.DARK_THEME] ?: true
         val resolvedThemeMode = prefs[Keys.THEME_MODE]?.let { raw ->
             ThemeMode.entries.firstOrNull { it.name == raw }
-        } ?: if (legacyDark) ThemeMode.DARK else ThemeMode.LIGHT
+        } ?: prefs[Keys.DARK_THEME]?.let { legacyIsDark ->
+            if (legacyIsDark) ThemeMode.DARK else ThemeMode.LIGHT
+        } ?: ThemeMode.SYSTEM
         val resolvedUnit = prefs[Keys.COMPARISON_UNIT]?.let { raw ->
             ReclaimCalculator.ComparisonUnit.entries.firstOrNull { it.name == raw }
         } ?: ReclaimCalculator.ComparisonUnit.READING
@@ -120,6 +123,7 @@ class AnchorPreferences(private val context: Context) {
             themeMode = resolvedThemeMode,
             hasCompletedRealityCheck = prefs[Keys.HAS_COMPLETED_REALITY_CHECK] ?: false,
             dailyReclaimGoalMinutes = prefs[Keys.DAILY_RECLAIM_GOAL_MINUTES] ?: 30,
+            dailyScreenTimeGoalMinutes = prefs[Keys.DAILY_SCREEN_TIME_GOAL_MINUTES] ?: 120,
             comparisonUnit = resolvedUnit,
             shortFormDailyLimitMinutes = prefs[Keys.SHORT_FORM_LIMIT_MINUTES] ?: 5,
             shortFormUsedSecondsToday = usedSeconds,
@@ -200,6 +204,10 @@ class AnchorPreferences(private val context: Context) {
 
     suspend fun setDailyReclaimGoalMinutes(minutes: Int) {
         context.anchorDataStore.edit { it[Keys.DAILY_RECLAIM_GOAL_MINUTES] = minutes.coerceIn(5, 240) }
+    }
+
+    suspend fun setDailyScreenTimeGoalMinutes(minutes: Int) {
+        context.anchorDataStore.edit { it[Keys.DAILY_SCREEN_TIME_GOAL_MINUTES] = minutes.coerceIn(15, 720) }
     }
 
     suspend fun setComparisonUnit(unit: ReclaimCalculator.ComparisonUnit) {

@@ -1,18 +1,25 @@
 package com.anchor.focus.data.usage
 
 /**
- * Pure-Kotlin foreground session aggregator for UsageEvents.
+ * Pure-Kotlin foreground session aggregator for Android UsageEvents.
  * Handles:
- * 1. Multi-activity transitions within the same package (tracked per activity key and merged).
- * 2. Apps already foregrounded before midnight (credits from [startOfDayMillis] on first pause/stop).
- * 3. Active foreground sessions open at [nowMillis].
- * 4. App open counts (foreground transitions) and night-time usage (22:00..06:00).
+ * 1. Chronological sorting of out-of-order UsageEvents streams.
+ * 2. Pre-midnight lookback events so sessions active across 00:00 credit accurately without double-counting.
+ * 3. Multi-activity transitions within the same package (interval union).
+ * 4. Incomplete / missing PAUSED/STOPPED events closed safely on SCREEN_NON_INTERACTIVE, KEYGUARD_SHOWN,
+ *    DEVICE_SHUTDOWN, or prior to a fresh SCREEN_INTERACTIVE pulse.
+ * 5. Active foreground sessions open at [windowEndMillis].
+ * 6. App open counts (strictly from in-window RESUMED transitions) and night-time usage (22:00..06:00).
  */
 object UsageSessionAggregator {
 
     const val EVENT_RESUMED = 1
     const val EVENT_PAUSED = 2
+    const val EVENT_SCREEN_INTERACTIVE = 15
+    const val EVENT_SCREEN_NON_INTERACTIVE = 16
+    const val EVENT_KEYGUARD_SHOWN = 18
     const val EVENT_STOPPED = 23
+    const val EVENT_DEVICE_SHUTDOWN = 26
 
     private const val HOUR_MS = 3_600_000L
 
@@ -52,25 +59,61 @@ object UsageSessionAggregator {
         nowMillis: Long,
         excludedPackage: String? = null
     ): Map<String, PackageUsageStats> {
+        if (nowMillis <= startOfDayMillis) return emptyMap()
+
+        val orderedEvents = events.sortedBy { it.timestampMillis }
         val activeStarts = HashMap<SessionKey, Long>()
         val activeCountByPkg = HashMap<String, Int>()
         val openCountByPkg = HashMap<String, Int>()
-        val seenKeys = HashSet<SessionKey>()
+        val seenKeysInWindow = HashSet<SessionKey>()
         val intervalsByPkg = HashMap<String, MutableList<Interval>>()
 
-        for (event in events) {
+        fun closeAllActive(atMillis: Long) {
+            if (activeStarts.isEmpty()) return
+            for ((key, rawStart) in activeStarts) {
+                val clippedStart = maxOf(rawStart, startOfDayMillis)
+                val clippedEnd = minOf(atMillis, nowMillis)
+                if (clippedEnd > clippedStart) {
+                    intervalsByPkg.getOrPut(key.packageName) { ArrayList() }
+                        .add(Interval(clippedStart, clippedEnd))
+                }
+            }
+            activeStarts.clear()
+            activeCountByPkg.clear()
+        }
+
+        for (event in orderedEvents) {
+            val ts = event.timestampMillis
+            if (ts > nowMillis) continue
+
+            when (event.eventType) {
+                EVENT_SCREEN_NON_INTERACTIVE, EVENT_KEYGUARD_SHOWN, EVENT_DEVICE_SHUTDOWN -> {
+                    closeAllActive(ts)
+                    continue
+                }
+                EVENT_SCREEN_INTERACTIVE -> {
+                    // Any session still unclosed from an earlier screen cycle lost its stop/pause event;
+                    // drop stale start markers at this wake point rather than inflating overnight hours.
+                    activeStarts.clear()
+                    activeCountByPkg.clear()
+                    continue
+                }
+            }
+
             val pkg = event.packageName
             if (pkg.isBlank() || pkg == excludedPackage) continue
-            val ts = event.timestampMillis.coerceIn(startOfDayMillis, nowMillis)
             val key = SessionKey(pkg, event.className.orEmpty())
+            val inWindow = ts >= startOfDayMillis
 
             when (event.eventType) {
                 EVENT_RESUMED -> {
-                    seenKeys.add(key)
+                    if (inWindow) {
+                        seenKeysInWindow.add(key)
+                    }
                     if (!activeStarts.containsKey(key)) {
                         activeStarts[key] = ts
                         val currentCount = activeCountByPkg[pkg] ?: 0
-                        if (currentCount == 0) {
+                        if (inWindow && currentCount == 0) {
                             openCountByPkg[pkg] = (openCountByPkg[pkg] ?: 0) + 1
                         }
                         activeCountByPkg[pkg] = currentCount + 1
@@ -83,24 +126,26 @@ object UsageSessionAggregator {
                         if (currentCount > 0) {
                             activeCountByPkg[pkg] = currentCount - 1
                         }
-                        if (ts > start) {
-                            intervalsByPkg.getOrPut(pkg) { ArrayList() }.add(Interval(start, ts))
+                        val clippedStart = maxOf(start, startOfDayMillis)
+                        val clippedEnd = minOf(ts, nowMillis)
+                        if (clippedEnd > clippedStart) {
+                            intervalsByPkg.getOrPut(pkg) { ArrayList() }
+                                .add(Interval(clippedStart, clippedEnd))
                         }
-                    } else if (!seenKeys.contains(key) && ts > startOfDayMillis) {
-                        // App activity was already active before midnight
-                        intervalsByPkg.getOrPut(pkg) { ArrayList() }.add(Interval(startOfDayMillis, ts))
+                    } else if (inWindow && !seenKeysInWindow.contains(key) && ts > startOfDayMillis) {
+                        // Fallback when OS UsageEvents retention cut off pre-midnight RESUMED event
+                        intervalsByPkg.getOrPut(pkg) { ArrayList() }
+                            .add(Interval(startOfDayMillis, minOf(ts, nowMillis)))
                     }
-                    seenKeys.add(key)
+                    if (inWindow) {
+                        seenKeysInWindow.add(key)
+                    }
                 }
             }
         }
 
-        // Credit any currently open foreground sessions up to nowMillis
-        for ((key, start) in activeStarts) {
-            if (nowMillis > start) {
-                intervalsByPkg.getOrPut(key.packageName) { ArrayList() }.add(Interval(start, nowMillis))
-            }
-        }
+        // Credit any currently open foreground sessions up to window end
+        closeAllActive(nowMillis)
 
         val morningEnd = startOfDayMillis + 6L * HOUR_MS
         val lateNightStart = startOfDayMillis + 22L * HOUR_MS

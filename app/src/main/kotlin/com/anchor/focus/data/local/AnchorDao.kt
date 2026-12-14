@@ -6,6 +6,15 @@ import androidx.room.OnConflictStrategy
 import androidx.room.Query
 import kotlinx.coroutines.flow.Flow
 
+data class DailyInterventionSummary(
+    val dateKey: String,
+    val totalCount: Int,
+    val leftCount: Int,
+    val bePresentCount: Int,
+    val noScrollCount: Int,
+    val estimatedSavedSeconds: Int?
+)
+
 @Dao
 interface AnchorDao {
 
@@ -61,8 +70,14 @@ interface AnchorDao {
     @Query("SELECT * FROM usage_logs WHERE dateKey = :dateKey AND packageName = :packageName LIMIT 1")
     suspend fun getUsageLog(dateKey: String, packageName: String): UsageLogEntity?
 
+    @Query("SELECT * FROM usage_logs WHERE dateKey = :dateKey ORDER BY foregroundMillis DESC")
+    suspend fun getUsageLogsForDate(dateKey: String): List<UsageLogEntity>
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertUsageLog(log: UsageLogEntity)
+
+    @Query("DELETE FROM usage_logs WHERE dateKey < :cutoffDateKey")
+    suspend fun deleteUsageLogsOlderThan(cutoffDateKey: String): Int
 
     @Query("DELETE FROM usage_logs")
     suspend fun clearAllUsageLogs()
@@ -74,11 +89,78 @@ interface AnchorDao {
     @Query("SELECT * FROM intervention_logs WHERE dateKey = :dateKey ORDER BY timestampMillis DESC")
     fun observeInterventionsForDate(dateKey: String): Flow<List<InterventionLogEntity>>
 
+    @Query("SELECT * FROM intervention_logs WHERE dateKey = :dateKey ORDER BY timestampMillis DESC")
+    suspend fun getInterventionsForDate(dateKey: String): List<InterventionLogEntity>
+
     @Query("SELECT * FROM intervention_logs WHERE dateKey BETWEEN :startDateKey AND :endDateKey ORDER BY timestampMillis DESC")
     fun observeInterventionsBetween(startDateKey: String, endDateKey: String): Flow<List<InterventionLogEntity>>
 
+    @Query("SELECT * FROM intervention_logs WHERE timestampMillis BETWEEN :startMillis AND :endMillis ORDER BY timestampMillis DESC")
+    fun observeInterventionsBetweenTimestamps(startMillis: Long, endMillis: Long): Flow<List<InterventionLogEntity>>
+
+    @Query("SELECT * FROM intervention_logs WHERE timestampMillis BETWEEN :startMillis AND :endMillis ORDER BY timestampMillis DESC")
+    suspend fun getInterventionsBetweenTimestamps(startMillis: Long, endMillis: Long): List<InterventionLogEntity>
+
+    @Query("SELECT SUM(estimatedSavedSeconds) FROM intervention_logs WHERE dateKey = :dateKey")
+    fun observeDailyEstimatedReclaimedSeconds(dateKey: String): Flow<Int?>
+
+    @Query("SELECT SUM(estimatedSavedSeconds) FROM intervention_logs WHERE dateKey = :dateKey")
+    suspend fun getDailyEstimatedReclaimedSeconds(dateKey: String): Int?
+
+    @Query("SELECT COUNT(*) FROM intervention_logs WHERE dateKey = :dateKey")
+    fun observeDailyInterventionCount(dateKey: String): Flow<Int>
+
+    @Query("SELECT COUNT(*) FROM intervention_logs WHERE dateKey = :dateKey")
+    suspend fun getDailyInterventionCount(dateKey: String): Int
+
+    @Query(
+        """
+        SELECT
+            dateKey AS dateKey,
+            COUNT(*) AS totalCount,
+            COALESCE(SUM(CASE WHEN userLeft = 1 THEN 1 ELSE 0 END), 0) AS leftCount,
+            COALESCE(SUM(CASE WHEN interventionType = 'BE_PRESENT' THEN 1 ELSE 0 END), 0) AS bePresentCount,
+            COALESCE(SUM(CASE WHEN interventionType = 'NO_SCROLL' THEN 1 ELSE 0 END), 0) AS noScrollCount,
+            SUM(estimatedSavedSeconds) AS estimatedSavedSeconds
+        FROM intervention_logs
+        WHERE dateKey BETWEEN :startDateKey AND :endDateKey
+        GROUP BY dateKey
+        ORDER BY dateKey ASC
+        """
+    )
+    fun observeDailyInterventionSummaries(
+        startDateKey: String,
+        endDateKey: String
+    ): Flow<List<DailyInterventionSummary>>
+
+    @Query(
+        """
+        SELECT
+            dateKey AS dateKey,
+            COUNT(*) AS totalCount,
+            COALESCE(SUM(CASE WHEN userLeft = 1 THEN 1 ELSE 0 END), 0) AS leftCount,
+            COALESCE(SUM(CASE WHEN interventionType = 'BE_PRESENT' THEN 1 ELSE 0 END), 0) AS bePresentCount,
+            COALESCE(SUM(CASE WHEN interventionType = 'NO_SCROLL' THEN 1 ELSE 0 END), 0) AS noScrollCount,
+            SUM(estimatedSavedSeconds) AS estimatedSavedSeconds
+        FROM intervention_logs
+        WHERE dateKey BETWEEN :startDateKey AND :endDateKey
+        GROUP BY dateKey
+        ORDER BY dateKey ASC
+        """
+    )
+    suspend fun getDailyInterventionSummaries(
+        startDateKey: String,
+        endDateKey: String
+    ): List<DailyInterventionSummary>
+
     @Query("SELECT * FROM intervention_logs ORDER BY timestampMillis DESC")
     fun observeAllInterventions(): Flow<List<InterventionLogEntity>>
+
+    @Query("DELETE FROM intervention_logs WHERE timestampMillis < :cutoffTimestampMillis")
+    suspend fun deleteInterventionsOlderThan(cutoffTimestampMillis: Long): Int
+
+    @Query("DELETE FROM completed_focus_sessions WHERE endMillis < :cutoffTimestampMillis")
+    suspend fun deleteCompletedFocusOlderThan(cutoffTimestampMillis: Long): Int
 
     @Query("DELETE FROM intervention_logs")
     suspend fun clearAllInterventions()

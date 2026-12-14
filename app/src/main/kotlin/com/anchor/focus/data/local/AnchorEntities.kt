@@ -30,7 +30,17 @@ data class FocusSessionEntity(
     val isStrict: Boolean = false
 )
 
-@Entity(tableName = "usage_logs")
+object InterventionTypes {
+    const val BE_PRESENT = "BE_PRESENT"
+    const val NO_SCROLL = "NO_SCROLL"
+}
+
+@Entity(
+    tableName = "usage_logs",
+    indices = [
+        Index(value = ["dateKey", "packageName"], unique = true)
+    ]
+)
 data class UsageLogEntity(
     @PrimaryKey(autoGenerate = true)
     val id: Long = 0,
@@ -44,7 +54,11 @@ data class UsageLogEntity(
 
 @Entity(
     tableName = "intervention_logs",
-    indices = [Index(value = ["dateKey"])]
+    indices = [
+        Index(value = ["dateKey"]),
+        Index(value = ["timestampMillis"]),
+        Index(value = ["packageName"])
+    ]
 )
 data class InterventionLogEntity(
     @PrimaryKey(autoGenerate = true)
@@ -53,9 +67,9 @@ data class InterventionLogEntity(
     val timestampMillis: Long,
     val packageName: String,
     val appName: String,
-    val interventionType: String, // "BE_PRESENT", "NO_SCROLL", "DAILY_LIMIT", "FOCUS"
+    val interventionType: String, // InterventionTypes.BE_PRESENT or InterventionTypes.NO_SCROLL
     val userLeft: Boolean,
-    val estimatedSavedSeconds: Int = 0 // 0 when user continued or no defensible estimate
+    val estimatedSavedSeconds: Int? = null // null when user continued or estimate unavailable
 )
 
 @Entity(

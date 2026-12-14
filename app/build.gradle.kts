@@ -12,8 +12,9 @@ android {
     applicationId = "com.anchor.focus"
     minSdk = 26
     targetSdk = 35
-    versionCode = 4
-    versionName = "2.0.0"
+    versionCode = 5
+    versionName = "1.3.0"
+    testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }
 
   buildTypes {
@@ -79,9 +80,10 @@ dependencies {
   androidTestImplementation(libs.androidx.compose.ui.test.junit4)
   debugImplementation(libs.androidx.compose.ui.test.manifest)
 
-  // Local tests: jUnit, coroutines, Android runner
+  // Local tests: jUnit, coroutines, SQLite migration verification
   testImplementation(libs.junit)
   testImplementation(libs.kotlinx.coroutines.test)
+  testImplementation(libs.sqlite.jdbc)
 
   // Instrumented tests: jUnit rules and runners
   androidTestImplementation(libs.androidx.test.core)

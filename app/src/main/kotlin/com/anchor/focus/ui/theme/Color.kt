@@ -55,7 +55,7 @@ val MutedCoralLight = Color(0xFFC94A4A)
 val OnMutedCoralLight = Color(0xFFFFFFFF)
 
 val TextPrimaryLight = Color(0xFF1C1D1F)
-val TextSecondaryLight = Color(0xFF63676D)
+val TextSecondaryLight = Color(0xFF595D63)
 
 // Backwards-compatible aliases
 val SageTeal = MutedSageDark

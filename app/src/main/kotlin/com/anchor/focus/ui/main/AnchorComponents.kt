@@ -1,17 +1,21 @@
 package com.anchor.focus.ui.main
 
+import android.graphics.Bitmap
+import android.graphics.Canvas as AndroidCanvas
+import android.graphics.drawable.BitmapDrawable
+import android.graphics.drawable.Drawable
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -28,8 +32,11 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.HourglassEmpty
 import androidx.compose.material.icons.rounded.Info
+import androidx.compose.material.icons.rounded.QueryStats
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Timer
 import androidx.compose.material.icons.rounded.Warning
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -52,14 +59,19 @@ import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalInspectionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -69,28 +81,32 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import com.anchor.focus.data.local.CompletedFocusSessionEntity
 import com.anchor.focus.data.local.InterventionLogEntity
+import com.anchor.focus.data.local.InterventionTypes
+import com.anchor.focus.data.local.UsageLogEntity
 import com.anchor.focus.data.reclaim.ReclaimCalculator
 import com.anchor.focus.data.usage.AppUsageSummary
+import com.anchor.focus.service.FocusMode
+import com.anchor.focus.ui.design.AnchorButton
+import com.anchor.focus.ui.design.AnchorButtonVariant
+import com.anchor.focus.ui.design.AnchorCard
+import com.anchor.focus.ui.design.AnchorChart
+import com.anchor.focus.ui.design.AnchorChartDayEntry
+import com.anchor.focus.ui.design.AnchorDialog
+import com.anchor.focus.ui.design.AnchorEmptyState
+import com.anchor.focus.ui.design.AnchorProgressIndicator
+import com.anchor.focus.ui.design.AnchorStatCard
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import java.time.Instant
 import java.time.LocalDate
+import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.Locale
-
-@Composable
-internal fun AnchorCard(
-    modifier: Modifier = Modifier,
-    content: @Composable ColumnScope.() -> Unit
-) {
-    Surface(
-        color = MaterialTheme.colorScheme.surface,
-        shape = MaterialTheme.shapes.large,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)),
-        modifier = modifier.fillMaxWidth()
-    ) {
-        Column(content = content)
-    }
-}
 
 @Composable
 internal fun ReclaimedTimeOrbCard(
@@ -98,15 +114,22 @@ internal fun ReclaimedTimeOrbCard(
     comparisonUnit: ReclaimCalculator.ComparisonUnit,
     onShowMethodology: () -> Unit
 ) {
-    val reclaimedMinutes = overview.estimatedReclaimedSeconds / 60
+    val reclaimedSeconds = overview.estimatedReclaimedSeconds
+    val reclaimedMinutes = (reclaimedSeconds ?: 0) / 60
+    val hasReliableEstimate = reclaimedSeconds != null && reclaimedSeconds > 0
+    val targetProgress = if (hasReliableEstimate) overview.reclaimGoalProgress else 0f
     val animatedProgress by animateFloatAsState(
-        targetValue = overview.goalProgress,
+        targetValue = targetProgress,
         animationSpec = tween(durationMillis = 550, easing = FastOutSlowInEasing),
         label = "reclaimOrbProgress"
     )
     val trackColor = MaterialTheme.colorScheme.surfaceVariant
     val primaryColor = MaterialTheme.colorScheme.primary
-    val orbFillColor = primaryColor.copy(alpha = 0.12f)
+    val orbFillColor = if (hasReliableEstimate) {
+        primaryColor.copy(alpha = 0.12f)
+    } else {
+        MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)
+    }
 
     AnchorCard {
         Column(
@@ -116,15 +139,31 @@ internal fun ReclaimedTimeOrbCard(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
+            Surface(
+                color = MaterialTheme.colorScheme.surfaceVariant,
+                shape = CircleShape
+            ) {
+                Text(
+                    text = "ESTIMATE",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                )
+            }
+
             Box(
                 contentAlignment = Alignment.Center,
                 modifier = Modifier
-                    .size(172.dp)
+                    .size(176.dp)
                     .semantics {
-                        contentDescription = "$reclaimedMinutes minutes estimated reclaimed today out of ${overview.dailyGoalMinutes} minute daily goal"
+                        contentDescription = if (hasReliableEstimate) {
+                            "$reclaimedMinutes minutes estimated reclaimed today out of ${overview.dailyReclaimGoalMinutes} minute reclaim target"
+                        } else {
+                            "No estimated reclaimed time recorded yet today"
+                        }
                     }
             ) {
-                Canvas(modifier = Modifier.size(172.dp)) {
+                Canvas(modifier = Modifier.size(176.dp)) {
                     val strokeWidth = 10.dp.toPx()
                     drawCircle(
                         color = orbFillColor,
@@ -137,41 +176,65 @@ internal fun ReclaimedTimeOrbCard(
                         useCenter = false,
                         style = Stroke(width = strokeWidth, cap = StrokeCap.Round)
                     )
-                    drawArc(
-                        color = primaryColor,
-                        startAngle = -90f,
-                        sweepAngle = 360f * animatedProgress,
-                        useCenter = false,
-                        style = Stroke(width = strokeWidth, cap = StrokeCap.Round)
-                    )
+                    if (animatedProgress > 0f) {
+                        drawArc(
+                            color = primaryColor,
+                            startAngle = -90f,
+                            sweepAngle = 360f * animatedProgress,
+                            useCenter = false,
+                            style = Stroke(width = strokeWidth, cap = StrokeCap.Round)
+                        )
+                    }
                 }
 
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Text(
-                        text = "$reclaimedMinutes min",
-                        style = MaterialTheme.typography.displayLarge,
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
-                    Text(
-                        text = "reclaimed today",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
+                    if (hasReliableEstimate) {
+                        Text(
+                            text = "$reclaimedMinutes min",
+                            style = MaterialTheme.typography.displayLarge,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Text(
+                            text = "reclaimed today",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    } else {
+                        Text(
+                            text = "Not yet",
+                            style = MaterialTheme.typography.headlineMedium,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Text(
+                            text = "No saved estimate yet",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
                 }
             }
 
             Text(
-                text = ReclaimCalculator.formatComparison(reclaimedMinutes, comparisonUnit),
+                text = if (hasReliableEstimate) {
+                    ReclaimCalculator.formatComparison(reclaimedMinutes, comparisonUnit)
+                } else {
+                    "Estimates appear when you step back from a prompt or complete a 5m+ Focus session."
+                },
                 style = MaterialTheme.typography.bodyLarge,
-                color = MaterialTheme.colorScheme.onSurface,
+                color = if (hasReliableEstimate) {
+                    MaterialTheme.colorScheme.onSurface
+                } else {
+                    MaterialTheme.colorScheme.onSurfaceVariant
+                },
                 textAlign = TextAlign.Center
             )
 
             Row(
                 modifier = Modifier
+                    .heightIn(min = 48.dp)
                     .clip(MaterialTheme.shapes.small)
                     .clickable(role = Role.Button, onClick = onShowMethodology)
-                    .padding(horizontal = 10.dp, vertical = 6.dp),
+                    .padding(horizontal = 12.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
@@ -179,10 +242,14 @@ internal fun ReclaimedTimeOrbCard(
                     imageVector = Icons.Rounded.Info,
                     contentDescription = null,
                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.size(15.dp)
+                    modifier = Modifier.size(16.dp)
                 )
                 Text(
-                    text = "Goal ${reclaimedMinutes}/${overview.dailyGoalMinutes}m \u2022 Conservative estimate",
+                    text = if (hasReliableEstimate) {
+                        "Target ${reclaimedMinutes}/${overview.dailyReclaimGoalMinutes}m \u2022 How estimates work"
+                    } else {
+                        "How reclaimed time is estimated"
+                    },
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -199,104 +266,273 @@ internal fun ScreenTimeSummaryCard(
     totalOpensToday: Int = 0,
     onOpenSystemTab: () -> Unit
 ) {
+    if (!usageAccessGranted) {
+        AnchorEmptyState(
+            title = "Screen time unavailable",
+            message = "Enable Usage Access to measure actual daily screen time and build your 7-day baseline.",
+            icon = Icons.Rounded.QueryStats,
+            actionLabel = "Enable",
+            onAction = onOpenSystemTab
+        )
+        return
+    }
+
+    val totalMins = (overview.actualScreenTimeMillis / 60_000L).toInt()
+    val nightMins = (nightMillis / 60_000L).toInt()
+    val avgLabel = if (overview.hasFullSevenDayBaseline && overview.sevenDayAverageMillis != null) {
+        val avgMins = (overview.sevenDayAverageMillis / 60_000L).toInt()
+        val deltaText = when (val pct = overview.changeVsAveragePercent) {
+            null -> ""
+            0 -> " \u2022 Matching average"
+            else -> if (pct > 0) " \u2022 +$pct% vs avg" else " \u2022 $pct% vs avg"
+        }
+        "7-day avg: ${formatDurationMinutes(avgMins)}$deltaText"
+    } else {
+        "Building your 7-day baseline (${overview.baselineDaysCount}/7 days)."
+    }
+
+    AnchorStatCard(
+        eyebrow = "SCREEN TIME TODAY",
+        primaryValue = formatDurationMinutes(totalMins),
+        supportingText = avgLabel,
+        trailingContent = {
+            Column(
+                horizontalAlignment = Alignment.End,
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Surface(
+                    color = MaterialTheme.colorScheme.surfaceVariant,
+                    shape = MaterialTheme.shapes.small
+                ) {
+                    Text(
+                        text = if (totalOpensToday > 0) "$totalOpensToday opens" else "Opens unavailable",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                    )
+                }
+                Surface(
+                    color = MaterialTheme.colorScheme.surfaceVariant,
+                    shape = MaterialTheme.shapes.small
+                ) {
+                    Text(
+                        text = "Night ${formatDurationMinutes(nightMins)}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                    )
+                }
+            }
+        }
+    )
+}
+
+@Composable
+internal fun DailyScreenTimeGoalCard(
+    usageAccessGranted: Boolean,
+    actualScreenTimeMillis: Long,
+    goalMinutes: Int,
+    progress: Float,
+    isOverGoal: Boolean,
+    onSelectGoalMinutes: (Int) -> Unit
+) {
+    var showCustomDialog by remember { mutableStateOf(false) }
+    val presets = listOf(60, 120)
+    val isCustom = goalMinutes !in presets
+    val actualMins = (actualScreenTimeMillis / 60_000L).toInt()
+    val progressColor = if (isOverGoal) {
+        MaterialTheme.colorScheme.error
+    } else {
+        MaterialTheme.colorScheme.primary
+    }
+
     AnchorCard {
         Column(
             modifier = Modifier.padding(20.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            Text(
-                text = "SCREEN TIME TODAY",
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-
-            if (!usageAccessGranted) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = "Unavailable \u2014 Enable Usage Access to measure screen time.",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.weight(1f).padding(end = 8.dp)
-                    )
-                    TextButton(
-                        onClick = onOpenSystemTab,
-                        modifier = Modifier.heightIn(min = 48.dp)
-                    ) {
-                        Text("Enable", color = MaterialTheme.colorScheme.primary)
-                    }
-                }
-            } else {
-                val totalMins = (overview.actualScreenTimeMillis / 60_000L).toInt()
-                val nightMins = (nightMillis / 60_000L).toInt()
-                val avgText = when (val pct = overview.changeVsAveragePercent) {
-                    null -> "Building 7-day baseline"
-                    0 -> "Matching 7-day average"
-                    else -> if (pct > 0) "+$pct% vs 7-day avg" else "$pct% vs 7-day avg"
-                }
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.Bottom
-                ) {
-                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        Text(
-                            text = formatDurationMinutes(totalMins),
-                            style = MaterialTheme.typography.headlineMedium,
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
-                        Text(
-                            text = avgText,
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                    Column(
-                        horizontalAlignment = Alignment.End,
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        Surface(
-                            color = MaterialTheme.colorScheme.surfaceVariant,
-                            shape = MaterialTheme.shapes.small
-                        ) {
-                            Text(
-                                text = "$totalOpensToday app opens",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
-                            )
-                        }
-                        Surface(
-                            color = MaterialTheme.colorScheme.surfaceVariant,
-                            shape = MaterialTheme.shapes.small
-                        ) {
-                            Text(
-                                text = "Night ${formatDurationMinutes(nightMins)}",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
-                            )
-                        }
-                    }
-                }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "DAILY SCREEN-TIME GOAL",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Text(
+                    text = formatDurationMinutes(goalMinutes),
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.primary
+                )
             }
+
+            if (usageAccessGranted) {
+                val statusText = if (isOverGoal) {
+                    val overMins = (actualMins - goalMinutes).coerceAtLeast(1)
+                    "${formatDurationMinutes(actualMins)} used \u2022 ${formatDurationMinutes(overMins)} over daily goal"
+                } else {
+                    val remaining = (goalMinutes - actualMins).coerceAtLeast(0)
+                    "${formatDurationMinutes(actualMins)} of ${formatDurationMinutes(goalMinutes)} \u2022 ${formatDurationMinutes(remaining)} remaining"
+                }
+                Text(
+                    text = statusText,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = if (isOverGoal) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface
+                )
+                AnchorProgressIndicator(
+                    progress = progress,
+                    color = progressColor,
+                    semanticsLabel = "Daily screen time goal progress: $actualMins of $goalMinutes minutes"
+                )
+            } else {
+                Text(
+                    text = "Goal tracking starts once Usage Access is enabled.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                GoalPresetChip(
+                    label = "1 hour",
+                    selected = goalMinutes == 60,
+                    onClick = { onSelectGoalMinutes(60) },
+                    modifier = Modifier.weight(1f)
+                )
+                GoalPresetChip(
+                    label = "2 hours",
+                    selected = goalMinutes == 120,
+                    onClick = { onSelectGoalMinutes(120) },
+                    modifier = Modifier.weight(1f)
+                )
+                GoalPresetChip(
+                    label = if (isCustom) "${formatDurationMinutes(goalMinutes)}" else "Custom",
+                    selected = isCustom,
+                    onClick = { showCustomDialog = true },
+                    modifier = Modifier.weight(1f)
+                )
+            }
+        }
+    }
+
+    if (showCustomDialog) {
+        var customInput by remember { mutableStateOf(goalMinutes.toString()) }
+        val parsed = customInput.toIntOrNull()
+        val isValid = parsed != null && parsed in 15..720
+        AnchorDialog(
+            title = "Custom Screen-Time Goal",
+            onDismissRequest = { showCustomDialog = false },
+            confirmLabel = "Save",
+            confirmEnabled = isValid,
+            onConfirm = {
+                if (parsed != null && isValid) {
+                    onSelectGoalMinutes(parsed)
+                }
+                showCustomDialog = false
+            }
+        ) {
+            OutlinedTextField(
+                value = customInput,
+                onValueChange = { input ->
+                    if (input.length <= 3 && input.all { it.isDigit() }) {
+                        customInput = input
+                    }
+                },
+                label = { Text("Daily limit in minutes (15–720)") },
+                singleLine = true,
+                isError = customInput.isNotEmpty() && !isValid,
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                modifier = Modifier.fillMaxWidth()
+            )
         }
     }
 }
 
 @Composable
-internal fun WeeklyReclaimChartCard(
-    weeklyStats: List<ReclaimCalculator.DailyStats>
+private fun GoalPresetChip(
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
 ) {
-    if (weeklyStats.isEmpty()) return
+    FilterChip(
+        selected = selected,
+        onClick = onClick,
+        modifier = modifier.heightIn(min = 48.dp),
+        label = {
+            Text(
+                text = label,
+                modifier = Modifier.fillMaxWidth(),
+                textAlign = TextAlign.Center,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        },
+        shape = MaterialTheme.shapes.small,
+        border = BorderStroke(
+            1.dp,
+            if (selected) {
+                MaterialTheme.colorScheme.primary.copy(alpha = 0.65f)
+            } else {
+                MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
+            }
+        ),
+        colors = FilterChipDefaults.filterChipColors(
+            containerColor = MaterialTheme.colorScheme.surfaceVariant,
+            labelColor = MaterialTheme.colorScheme.onSurfaceVariant,
+            selectedContainerColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.16f),
+            selectedLabelColor = MaterialTheme.colorScheme.primary
+        )
+    )
+}
+
+@Composable
+internal fun WeeklyReclaimInsightsCard(
+    weeklyStats: List<ReclaimCalculator.DailyStats>,
+    usageLogsByDate: Map<String, List<UsageLogEntity>>,
+    appDisplayNames: Map<String, String>
+) {
+    if (weeklyStats.isEmpty()) {
+        AnchorEmptyState(
+            title = "Weekly insights",
+            message = "Weekly data will appear once Anchor records daily activity.",
+            icon = Icons.Rounded.QueryStats
+        )
+        return
+    }
     var selectedIndex by remember(weeklyStats.size) { mutableStateOf(weeklyStats.lastIndex) }
-    val maxMillis = weeklyStats.maxOfOrNull { it.actualScreenTimeMillis }?.coerceAtLeast(60_000L) ?: 60_000L
-    val selectedDay = weeklyStats.getOrNull(selectedIndex) ?: weeklyStats.last()
     val dayFmt = remember { DateTimeFormatter.ofPattern("EEE", Locale.getDefault()) }
+    val chartEntries = remember(weeklyStats) {
+        weeklyStats.map { day ->
+            val label = try {
+                LocalDate.parse(day.dateKey).format(dayFmt)
+            } catch (_: Exception) {
+                day.dateKey.takeLast(2)
+            }
+            AnchorChartDayEntry(
+                dateKey = day.dateKey,
+                dayLabel = label,
+                actualScreenMinutes = (day.actualScreenTimeMillis / 60_000L).toInt(),
+                estimatedReclaimedMinutes = day.estimatedReclaimedSeconds?.let { (it / 60).coerceAtLeast(0) },
+                goalMinutes = day.dailyScreenTimeGoalMinutes,
+                hasData = day.hasTrackedUsage || day.interventionCount > 0 || (day.estimatedReclaimedSeconds ?: 0) > 0
+            )
+        }
+    }
+
+    val selectedDay = weeklyStats.getOrNull(selectedIndex) ?: weeklyStats.last()
+    val selectedDayApps = remember(selectedDay.dateKey, usageLogsByDate) {
+        usageLogsByDate[selectedDay.dateKey]
+            .orEmpty()
+            .filter { it.foregroundMillis > 0L }
+            .sortedByDescending { it.foregroundMillis }
+            .take(4)
+    }
 
     AnchorCard {
         Column(
@@ -309,127 +545,302 @@ internal fun WeeklyReclaimChartCard(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = "THIS WEEK",
+                    text = "7-DAY INSIGHTS",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
                 Text(
-                    text = "${selectedDay.dateKey} \u2022 ${formatDurationMinutes((selectedDay.actualScreenTimeMillis / 60_000L).toInt())}",
+                    text = selectedDay.dateKey,
                     style = MaterialTheme.typography.labelLarge,
                     color = MaterialTheme.colorScheme.primary
                 )
             }
 
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(110.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.Bottom
-            ) {
-                weeklyStats.forEachIndexed { idx, day ->
-                    val isSelected = idx == selectedIndex
-                    val ratio = (day.actualScreenTimeMillis.toFloat() / maxMillis.toFloat()).coerceIn(0.06f, 1f)
-                    val label = try {
-                        LocalDate.parse(day.dateKey).format(dayFmt)
-                    } catch (_: Exception) {
-                        day.dateKey.takeLast(2)
-                    }
+            AnchorChart(
+                entries = chartEntries,
+                selectedIndex = selectedIndex,
+                onSelectDay = { selectedIndex = it }
+            )
 
-                    Column(
-                        modifier = Modifier
-                            .weight(1f)
-                            .clip(MaterialTheme.shapes.small)
-                            .clickable { selectedIndex = idx }
-                            .padding(vertical = 4.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.Bottom
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth(0.55f)
-                                .height((72f * ratio).dp.coerceAtLeast(6.dp))
-                                .clip(MaterialTheme.shapes.extraSmall)
-                                .background(
-                                    if (isSelected) MaterialTheme.colorScheme.primary
-                                    else MaterialTheme.colorScheme.primary.copy(alpha = 0.28f)
-                                )
-                        )
-                        Spacer(modifier = Modifier.height(6.dp))
-                        Text(
-                            text = label,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = if (isSelected) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
+
+            // Selected Day Breakdown
+            val dayActualMins = (selectedDay.actualScreenTimeMillis / 60_000L).toInt()
+            val reclaimedText = selectedDay.estimatedReclaimedSeconds?.let { "${it / 60}m est." } ?: "Unavailable"
+            val goalText = when (selectedDay.metScreenTimeGoal) {
+                null -> "No goal comparison"
+                true -> "Within ${formatDurationMinutes(selectedDay.dailyScreenTimeGoalMinutes)} goal"
+                false -> {
+                    val over = (dayActualMins - selectedDay.dailyScreenTimeGoalMinutes).coerceAtLeast(1)
+                    "Over goal by ${formatDurationMinutes(over)}"
                 }
             }
 
-            Text(
-                text = "Estimated reclaimed: ${selectedDay.estimatedReclaimedSeconds / 60}m (${selectedDay.leftCount}/${selectedDay.interventionCount} pauses left)",
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = if (selectedDay.hasTrackedUsage) {
+                            "Screen time: ${formatDurationMinutes(dayActualMins)}"
+                        } else {
+                            "Screen time: No data recorded"
+                        },
+                        style = MaterialTheme.typography.titleMedium,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Text(
+                        text = goalText,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = when (selectedDay.metScreenTimeGoal) {
+                            true -> MaterialTheme.colorScheme.primary
+                            false -> MaterialTheme.colorScheme.error
+                            null -> MaterialTheme.colorScheme.onSurfaceVariant
+                        }
+                    )
+                }
+
+                Text(
+                    text = "Interventions: ${selectedDay.interventionCount} (${selectedDay.leftCount} left) \u2022 Reclaimed: $reclaimedText",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+
+                if (selectedDayApps.isNotEmpty()) {
+                    Column(
+                        modifier = Modifier.padding(top = 4.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        selectedDayApps.forEach { usage ->
+                            val displayName = appDisplayNames[usage.packageName]
+                                ?: usage.packageName.substringAfterLast('.').replaceFirstChar { it.uppercase() }
+                            val appMins = (usage.foregroundMillis / 60_000L).toInt()
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = displayName,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    modifier = Modifier.weight(1f),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = if (appMins > 0) formatDurationMinutes(appMins) else "<1m",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                    }
+                } else if (selectedDay.hasTrackedUsage) {
+                    Text(
+                        text = "Per-app breakdown unavailable for this day.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+        }
+    }
+}
+
+private sealed interface AnchorActivityEvent {
+    val sortTimestampMillis: Long
+    val title: String
+    val subtitle: String
+    val outcomeText: String
+    val positiveOutcome: Boolean
+
+    data class Intervention(
+        override val sortTimestampMillis: Long,
+        override val title: String,
+        override val subtitle: String,
+        override val outcomeText: String,
+        override val positiveOutcome: Boolean
+    ) : AnchorActivityEvent
+
+    data class Focus(
+        override val sortTimestampMillis: Long,
+        override val title: String,
+        override val subtitle: String,
+        override val outcomeText: String,
+        override val positiveOutcome: Boolean
+    ) : AnchorActivityEvent
+}
+
+@Composable
+internal fun AnchorActivityCard(
+    interventions: List<InterventionLogEntity>,
+    focusSessions: List<CompletedFocusSessionEntity> = emptyList()
+) {
+    val timeFormatter = remember { DateTimeFormatter.ofPattern("HH:mm", Locale.getDefault()) }
+    val zone = remember { ZoneId.systemDefault() }
+
+    val timeline = remember(interventions, focusSessions) {
+        val items = ArrayList<AnchorActivityEvent>(interventions.size + focusSessions.size)
+        interventions.forEach { item ->
+            val timeLabel = Instant.ofEpochMilli(item.timestampMillis).atZone(zone).format(timeFormatter)
+            val kindLabel = when (item.interventionType) {
+                InterventionTypes.NO_SCROLL -> "NoScroll intervention"
+                else -> "BePresent prompt"
+            }
+            val savedSecs = item.estimatedSavedSeconds
+            val outcome = if (item.userLeft) {
+                if (savedSecs != null && savedSecs > 0) "Stepped back (~${savedSecs / 60}m est.)" else "Stepped back"
+            } else {
+                "Continued"
+            }
+            items.add(
+                AnchorActivityEvent.Intervention(
+                    sortTimestampMillis = item.timestampMillis,
+                    title = item.appName,
+                    subtitle = "$timeLabel \u2022 $kindLabel",
+                    outcomeText = outcome,
+                    positiveOutcome = item.userLeft
+                )
             )
+        }
+        focusSessions.forEach { session ->
+            val timeLabel = Instant.ofEpochMilli(session.endMillis).atZone(zone).format(timeFormatter)
+            val modeTitle = FocusMode.entries.firstOrNull { it.name == session.modeName }?.title ?: session.modeName
+            val mins = (session.actualSeconds / 60).coerceAtLeast(1)
+            val outcome = if (session.completed) "Completed (${mins}m)" else "Ended early (${mins}m)"
+            items.add(
+                AnchorActivityEvent.Focus(
+                    sortTimestampMillis = session.endMillis,
+                    title = modeTitle,
+                    subtitle = "$timeLabel \u2022 Focus session",
+                    outcomeText = outcome,
+                    positiveOutcome = session.completed
+                )
+            )
+        }
+        items.sortedByDescending { it.sortTimestampMillis }.take(8)
+    }
+
+    if (timeline.isEmpty()) {
+        AnchorEmptyState(
+            title = "Quiet timeline today",
+            message = "BePresent prompts, NoScroll boundaries, and Focus sessions will appear here as they happen.",
+            icon = Icons.Rounded.HourglassEmpty
+        )
+        return
+    }
+
+    AnchorCard {
+        Column(modifier = Modifier.padding(vertical = 6.dp)) {
+            timeline.forEachIndexed { idx, entry ->
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 18.dp, vertical = 12.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .padding(end = 12.dp),
+                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        Text(
+                            text = entry.title,
+                            style = MaterialTheme.typography.bodyLarge,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = entry.subtitle,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Text(
+                        text = entry.outcomeText,
+                        style = MaterialTheme.typography.labelLarge,
+                        color = if (entry.positiveOutcome) {
+                            MaterialTheme.colorScheme.primary
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        }
+                    )
+                }
+                if (idx < timeline.lastIndex) {
+                    HorizontalDivider(
+                        modifier = Modifier.padding(horizontal = 18.dp),
+                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
+                    )
+                }
+            }
         }
     }
 }
 
 @Composable
-internal fun AnchorActivityCard(
-    interventions: List<InterventionLogEntity>
+internal fun AppIconBadge(
+    packageName: String,
+    appName: String,
+    modifier: Modifier = Modifier,
+    size: Dp = 38.dp
 ) {
-    AnchorCard {
-        Column(modifier = Modifier.padding(vertical = 6.dp)) {
-            if (interventions.isEmpty()) {
-                Text(
-                    text = "No interventions recorded today yet.",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(18.dp)
-                )
-            } else {
-                interventions.forEachIndexed { idx, item ->
-                    val actionText = if (item.userLeft) {
-                        val savedMins = item.estimatedSavedSeconds / 60
-                        if (savedMins > 0) "Stepped back (~${savedMins}m)" else "Stepped back"
-                    } else {
-                        "Continued"
-                    }
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 18.dp, vertical = 10.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = item.appName,
-                                style = MaterialTheme.typography.bodyLarge,
-                                color = MaterialTheme.colorScheme.onSurface
-                            )
-                            Text(
-                                text = if (item.interventionType == "NO_SCROLL") "NoScroll boundary" else "BePresent doorway",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                        Text(
-                            text = actionText,
-                            style = MaterialTheme.typography.labelLarge,
-                            color = if (item.userLeft) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                    if (idx < interventions.lastIndex) {
-                        HorizontalDivider(
-                            modifier = Modifier.padding(horizontal = 18.dp),
-                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
-                        )
-                    }
+    val isPreview = LocalInspectionMode.current
+    val context = LocalContext.current
+    val bitmap by produceState<ImageBitmap?>(initialValue = null, key1 = packageName, key2 = isPreview) {
+        if (!isPreview && packageName.isNotBlank()) {
+            value = withContext(Dispatchers.IO) {
+                try {
+                    val drawable = context.packageManager.getApplicationIcon(packageName)
+                    drawableToBitmap(drawable, sizePx = 96).asImageBitmap()
+                } catch (_: Exception) {
+                    null
                 }
             }
         }
     }
+
+    val loaded = bitmap
+    if (loaded != null) {
+        Image(
+            bitmap = loaded,
+            contentDescription = null,
+            modifier = modifier
+                .size(size)
+                .clip(MaterialTheme.shapes.small)
+        )
+    } else {
+        val initial = appName.trim().firstOrNull()?.uppercaseChar()?.toString() ?: "?"
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = modifier
+                .size(size)
+                .clip(MaterialTheme.shapes.small)
+                .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.14f))
+        ) {
+            Text(
+                text = initial,
+                style = MaterialTheme.typography.titleMedium,
+                color = MaterialTheme.colorScheme.primary
+            )
+        }
+    }
+}
+
+private fun drawableToBitmap(drawable: Drawable, sizePx: Int): Bitmap {
+    if (drawable is BitmapDrawable && drawable.bitmap != null) {
+        return Bitmap.createScaledBitmap(drawable.bitmap, sizePx, sizePx, true)
+    }
+    val bitmap = Bitmap.createBitmap(sizePx, sizePx, Bitmap.Config.ARGB_8888)
+    val canvas = AndroidCanvas(bitmap)
+    drawable.setBounds(0, 0, canvas.width, canvas.height)
+    drawable.draw(canvas)
+    return bitmap
 }
 
 internal fun formatDurationMinutes(totalMinutes: Int): String {
@@ -866,7 +1277,7 @@ internal fun AppUsageInsightRow(
     dailyLimitMinutes: Int = 0,
     onClick: () -> Unit = {}
 ) {
-    val ratio = if (maxMinutes <= 0) 0f else (app.foregroundMinutes.toFloat() / maxMinutes.toFloat()).coerceIn(0.06f, 1f)
+    val ratio = if (maxMinutes <= 0) 0.08f else (app.foregroundMinutes.toFloat() / maxMinutes.toFloat()).coerceIn(0.06f, 1f)
     val sharePct = if (totalTrackedMillis > 0L) {
         ((app.foregroundMillis.toDouble() / totalTrackedMillis.toDouble()) * 100.0).toInt().coerceIn(0, 100)
     } else {
@@ -877,77 +1288,102 @@ internal fun AppUsageInsightRow(
     } else {
         MaterialTheme.colorScheme.primary
     }
+    val timeText = if (app.foregroundMinutes > 0) formatDurationMinutes(app.foregroundMinutes) else "<1m"
+    val opensText = when {
+        !app.openCountAvailable -> "Opens unavailable"
+        app.openCount == 1 -> "1 open"
+        app.openCount > 1 -> "${app.openCount} opens"
+        else -> "0 opens"
+    }
 
-    Column(
+    Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clickable(onClick = onClick)
+            .clickable(role = Role.Button, onClick = onClick)
             .padding(horizontal = 18.dp, vertical = 12.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp)
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        verticalAlignment = Alignment.CenterVertically
     ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
+        AppIconBadge(packageName = app.packageName, appName = app.appName)
+
+        Column(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
             Row(
-                modifier = Modifier.weight(1f).padding(end = 12.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
             ) {
+                Row(
+                    modifier = Modifier.weight(1f).padding(end = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        text = app.appName,
+                        style = MaterialTheme.typography.bodyLarge,
+                        fontWeight = FontWeight.Medium,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false)
+                    )
+                    if (ruleMode != AppRuleMode.OFF) {
+                        val tagColor = when (ruleMode) {
+                            AppRuleMode.BLOCKED -> MaterialTheme.colorScheme.error
+                            AppRuleMode.DAILY_LIMIT -> MaterialTheme.colorScheme.secondary
+                            AppRuleMode.TIME_BOX -> MaterialTheme.colorScheme.primary
+                            AppRuleMode.OFF -> MaterialTheme.colorScheme.primary
+                        }
+                        val tagText = when (ruleMode) {
+                            AppRuleMode.BLOCKED -> "Blocked"
+                            AppRuleMode.DAILY_LIMIT -> "${dailyLimitMinutes}m limit"
+                            AppRuleMode.TIME_BOX -> "Prompted"
+                            AppRuleMode.OFF -> ""
+                        }
+                        Surface(
+                            color = tagColor.copy(alpha = 0.14f),
+                            shape = MaterialTheme.shapes.extraSmall
+                        ) {
+                            Text(
+                                text = tagText,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = tagColor,
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                            )
+                        }
+                    }
+                }
                 Text(
-                    text = app.appName,
-                    style = MaterialTheme.typography.bodyLarge,
-                    fontWeight = FontWeight.Medium,
-                    color = MaterialTheme.colorScheme.onSurface
+                    text = if (sharePct > 0) "$timeText \u2022 $sharePct%" else timeText,
+                    style = MaterialTheme.typography.labelLarge,
+                    color = if (app.foregroundMinutes >= 60) {
+                        MaterialTheme.colorScheme.error
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    }
                 )
-                if (ruleMode != AppRuleMode.OFF) {
-                    val tagColor = when (ruleMode) {
-                        AppRuleMode.BLOCKED -> MaterialTheme.colorScheme.error
-                        AppRuleMode.DAILY_LIMIT -> MaterialTheme.colorScheme.secondary
-                        AppRuleMode.TIME_BOX -> MaterialTheme.colorScheme.primary
-                        AppRuleMode.OFF -> MaterialTheme.colorScheme.primary
-                    }
-                    val tagText = when (ruleMode) {
-                        AppRuleMode.BLOCKED -> "Blocked"
-                        AppRuleMode.DAILY_LIMIT -> "${dailyLimitMinutes}m limit"
-                        AppRuleMode.TIME_BOX -> "Prompted"
-                        AppRuleMode.OFF -> ""
-                    }
-                    Surface(
-                        color = tagColor.copy(alpha = 0.14f),
-                        shape = MaterialTheme.shapes.extraSmall
-                    ) {
-                        Text(
-                            text = tagText,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = tagColor,
-                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                        )
-                    }
-                }
             }
-            Text(
-                text = if (sharePct > 0) "${app.foregroundMinutes}m \u2022 $sharePct%" else "${app.foregroundMinutes}m",
-                style = MaterialTheme.typography.labelLarge,
-                color = if (app.foregroundMinutes >= 60) {
-                    MaterialTheme.colorScheme.error
-                } else {
-                    MaterialTheme.colorScheme.onSurfaceVariant
-                }
-            )
-        }
 
-        LinearProgressIndicator(
-            progress = { ratio },
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(4.dp)
-                .clip(CircleShape),
-            color = barColor.copy(alpha = 0.75f),
-            trackColor = MaterialTheme.colorScheme.surfaceVariant,
-            strokeCap = StrokeCap.Round
-        )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                AnchorProgressIndicator(
+                    progress = ratio,
+                    color = barColor.copy(alpha = 0.78f),
+                    height = 4.dp,
+                    modifier = Modifier.weight(1f).padding(end = 10.dp)
+                )
+                Text(
+                    text = opensText,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
     }
 }
 

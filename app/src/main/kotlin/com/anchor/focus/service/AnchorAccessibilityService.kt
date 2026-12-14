@@ -10,6 +10,7 @@ import com.anchor.focus.AnchorApplication
 import com.anchor.focus.core.security.SafetyGuard
 import com.anchor.focus.data.local.AppRuleEntity
 import com.anchor.focus.data.local.InterventionLogEntity
+import com.anchor.focus.data.local.InterventionTypes
 import com.anchor.focus.data.preferences.AnchorSettings
 import com.anchor.focus.data.reclaim.ReclaimCalculator
 import kotlinx.coroutines.CoroutineScope
@@ -80,6 +81,9 @@ class AnchorAccessibilityService : AccessibilityService() {
 
     @Volatile
     private var lastUsageRefreshMillis: Long = 0L
+
+    @Volatile
+    private var lastUsageDateKey: String = LocalDate.now().toString()
     private var tickerJob: Job? = null
 
     override fun onServiceConnected() {
@@ -263,16 +267,18 @@ class AnchorAccessibilityService : AccessibilityService() {
                                 timestampMillis = System.currentTimeMillis(),
                                 packageName = pkg,
                                 appName = rule.appName,
-                                interventionType = "BE_PRESENT",
+                                interventionType = InterventionTypes.BE_PRESENT,
                                 userLeft = false,
-                                estimatedSavedSeconds = 0
+                                estimatedSavedSeconds = null
                             )
                         )
                     }
                 },
                 onGoBack = {
-                    val type = if (dailyLimitReached) "DAILY_LIMIT" else "BE_PRESENT"
-                    val saved = ReclaimCalculator.conservativeSavedSeconds(type, userLeft = true)
+                    val saved = if (dailyLimitReached) null else ReclaimCalculator.conservativeSavedSecondsNullable(
+                        InterventionTypes.BE_PRESENT,
+                        userLeft = true
+                    )
                     val app = application as AnchorApplication
                     serviceScope.launch {
                         app.database.anchorDao().insertIntervention(
@@ -281,7 +287,7 @@ class AnchorAccessibilityService : AccessibilityService() {
                                 timestampMillis = System.currentTimeMillis(),
                                 packageName = pkg,
                                 appName = rule.appName,
-                                interventionType = type,
+                                interventionType = InterventionTypes.BE_PRESENT,
                                 userLeft = true,
                                 estimatedSavedSeconds = saved
                             )
@@ -360,6 +366,15 @@ class AnchorAccessibilityService : AccessibilityService() {
                 }
 
                 val nowMs = System.currentTimeMillis()
+                val todayKey = LocalDate.now().toString()
+                if (todayKey != lastUsageDateKey) {
+                    lastUsageDateKey = todayKey
+                    lastUsageRefreshMillis = 0L
+                    cachedAppUsageMillis.clear()
+                    cachedAppOpenCounts.clear()
+                    lastNoScrollLogMillis.clear()
+                    timeBoxedUnlockUntilMillis.entries.removeIf { it.value <= nowMs }
+                }
                 val settings = currentSettings
                 if (!settings.masterProtectionEnabled || settings.isProtectionPausedNow(nowMs)) {
                     flushPendingShortFormSeconds(app)
@@ -368,7 +383,9 @@ class AnchorAccessibilityService : AccessibilityService() {
 
                 if (nowMs - lastUsageRefreshMillis >= 15_000L) {
                     lastUsageRefreshMillis = nowMs
-                    val snapshot = app.usageStatsHelper.getTodayUsageStatsByPackage()
+                    val snapshot = app.usageStatsHelper.getTodayUsageStatsByPackage(nowMs)
+                    cachedAppUsageMillis.clear()
+                    cachedAppOpenCounts.clear()
                     snapshot.forEach { (p, stats) ->
                         cachedAppUsageMillis[p] = stats.foregroundMillis
                         cachedAppOpenCounts[p] = stats.openCount
@@ -446,9 +463,12 @@ class AnchorAccessibilityService : AccessibilityService() {
                     timestampMillis = now,
                     packageName = packageName,
                     appName = label,
-                    interventionType = "NO_SCROLL",
+                    interventionType = InterventionTypes.NO_SCROLL,
                     userLeft = userLeft,
-                    estimatedSavedSeconds = ReclaimCalculator.conservativeSavedSeconds("NO_SCROLL", userLeft)
+                    estimatedSavedSeconds = ReclaimCalculator.conservativeSavedSecondsNullable(
+                        InterventionTypes.NO_SCROLL,
+                        userLeft
+                    )
                 )
             )
         }
@@ -470,6 +490,14 @@ class AnchorAccessibilityService : AccessibilityService() {
 
     override fun onDestroy() {
         tickerJob?.cancel()
+        val remainingPending = pendingShortFormSeconds
+        if (remainingPending > 0) {
+            pendingShortFormSeconds = 0
+            val app = application as AnchorApplication
+            CoroutineScope(Dispatchers.IO).launch {
+                app.preferences.addShortFormUsedSeconds(remainingPending)
+            }
+        }
         mainHandler.post { overlayManager.dismiss() }
         MonitorStateHolder.setAccessibilityConnected(false)
         serviceScope.cancel()

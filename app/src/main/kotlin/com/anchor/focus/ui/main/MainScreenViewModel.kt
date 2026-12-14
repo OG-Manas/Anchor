@@ -76,10 +76,11 @@ data class DashboardUiState(
     val allLaunchableApps: List<AppUsageSummary> = emptyList(),
     val appRulesByPackage: Map<String, AppRuleEntity> = emptyMap(),
     val totalOpensToday: Int = 0,
-    val reclaimOverview: ReclaimCalculator.ReclaimOverview = ReclaimCalculator.ReclaimOverview(0L, 0, 30, 0f, null, null),
     val todayInterventions: List<InterventionLogEntity> = emptyList(),
     val allInterventions: List<InterventionLogEntity> = emptyList(),
     val weeklyStats: List<ReclaimCalculator.DailyStats> = emptyList(),
+    val usageLogsByDate: Map<String, List<com.anchor.focus.data.local.UsageLogEntity>> = emptyMap(),
+    val appDisplayNames: Map<String, String> = emptyMap(),
     val monthlyHeatmapMillis: Map<String, Long> = emptyMap(),
     val completedFocusToday: List<CompletedFocusSessionEntity> = emptyList(),
     val focusHistory: List<CompletedFocusSessionEntity> = emptyList(),
@@ -91,7 +92,14 @@ data class DashboardUiState(
     val pinFeedback: String? = null,
     val pendingProtectedAction: ProtectedAction? = null,
     val pinVerifyError: String? = null,
-    val showPinSetupDialog: Boolean = false
+    val showPinSetupDialog: Boolean = false,
+    val reclaimOverview: ReclaimCalculator.ReclaimOverview = ReclaimCalculator.computeOverview(
+        todayActualMillis = 0L,
+        todayReclaimedSeconds = null,
+        dailyGoalMinutes = 30,
+        priorDaysActualMillis = emptyList(),
+        dailyScreenTimeGoalMinutes = 120
+    )
 ) {
     val protectionStatus: ProtectionStatus
         get() = when {
@@ -115,6 +123,7 @@ class MainScreenViewModel(application: Application) : AndroidViewModel(applicati
     private val _topApps = MutableStateFlow<List<AppUsageSummary>>(emptyList())
     private val _distractingApps = MutableStateFlow<List<AppUsageSummary>>(emptyList())
     private val _allLaunchableApps = MutableStateFlow<List<AppUsageSummary>>(emptyList())
+    private val _appDisplayNames = MutableStateFlow<Map<String, String>>(emptyMap())
     private val _todayTotalMillis = MutableStateFlow(0L)
     private val _todayTotalOpens = MutableStateFlow(0)
     private val _circuitTripped = MutableStateFlow(SafetyGuard.isCircuitBreakerTripped(app))
@@ -158,8 +167,8 @@ class MainScreenViewModel(application: Application) : AndroidViewModel(applicati
         HistorySnapshot(todayLiveMillis, todayOpens, monthUsage, monthInterventions, focusSessions)
     }
 
-    private val appCatalogFlow = combine(_distractingApps, _allLaunchableApps) { distracting, all ->
-        distracting to all
+    private val appCatalogFlow = combine(_distractingApps, _allLaunchableApps, _appDisplayNames) { distracting, all, names ->
+        Triple(distracting, all, names)
     }
 
     private val uiExtrasFlow = combine(
@@ -193,28 +202,21 @@ class MainScreenViewModel(application: Application) : AndroidViewModel(applicati
         val interventionsByDate = history.monthInterventions.groupBy { it.dateKey }
         val focusByDate = history.focusSessions.groupBy { it.dateKey }
 
+        val screenTimeGoalMins = base.settings.dailyScreenTimeGoalMinutes
         val dailyList = (6 downTo 0).map { offset ->
             val key = LocalDate.now().minusDays(offset.toLong()).toString()
             val dayLogs = usageByDate[key].orEmpty()
             val dayInterventions = interventionsByDate[key].orEmpty()
             val dayFocus = focusByDate[key].orEmpty()
+            val liveOverride = if (key == today && history.todayLiveMillis > 0L) history.todayLiveMillis else null
 
-            val actualMs = if (key == today && history.todayLiveMillis > 0L) {
-                history.todayLiveMillis
-            } else {
-                dayLogs.sumOf { it.foregroundMillis }
-            }
-            val nightMs = dayLogs.sumOf { it.nightForegroundMillis }
-            val reclaimedSecs = dayInterventions.sumOf { it.estimatedSavedSeconds } +
-                dayFocus.sumOf { it.estimatedReclaimedSeconds }
-
-            ReclaimCalculator.DailyStats(
+            ReclaimCalculator.buildDailyStats(
                 dateKey = key,
-                actualScreenTimeMillis = actualMs,
-                estimatedReclaimedSeconds = reclaimedSecs,
-                nightScreenTimeMillis = nightMs,
-                interventionCount = dayInterventions.size,
-                leftCount = dayInterventions.count { it.userLeft }
+                usageLogs = dayLogs,
+                interventions = dayInterventions,
+                focusSessions = dayFocus,
+                dailyScreenTimeGoalMinutes = screenTimeGoalMins,
+                liveOverrideActualMillis = liveOverride
             )
         }
 
@@ -228,23 +230,29 @@ class MainScreenViewModel(application: Application) : AndroidViewModel(applicati
             key to ms
         }
 
+        val priorActuals = (7 downTo 1).map { offset ->
+            val key = LocalDate.now().minusDays(offset.toLong()).toString()
+            usageByDate[key].orEmpty().sumOf { it.foregroundMillis }
+        }
         val todayStats = dailyList.last()
-        val priorActuals = dailyList.dropLast(1).map { it.actualScreenTimeMillis }
         val overview = ReclaimCalculator.computeOverview(
             todayActualMillis = todayStats.actualScreenTimeMillis,
             todayReclaimedSeconds = todayStats.estimatedReclaimedSeconds,
             dailyGoalMinutes = base.settings.dailyReclaimGoalMinutes,
-            priorDaysActualMillis = priorActuals
+            priorDaysActualMillis = priorActuals,
+            dailyScreenTimeGoalMinutes = screenTimeGoalMins
         )
 
         base.copy(
             distractingApps = catalog.first,
             allLaunchableApps = catalog.second,
+            appDisplayNames = catalog.third,
             totalOpensToday = history.todayOpens,
             reclaimOverview = overview,
-            todayInterventions = interventionsByDate[today].orEmpty().take(6),
+            todayInterventions = interventionsByDate[today].orEmpty(),
             allInterventions = history.monthInterventions,
             weeklyStats = dailyList,
+            usageLogsByDate = usageByDate,
             monthlyHeatmapMillis = monthlyHeatmap,
             completedFocusToday = focusByDate[today].orEmpty(),
             focusHistory = history.focusSessions,
@@ -318,7 +326,9 @@ class MainScreenViewModel(application: Application) : AndroidViewModel(applicati
             _todayTotalOpens.value = statsByPkg.values.sumOf { it.openCount }
             if (currentPermissions.usageAccessGranted) {
                 usageStatsHelper.syncTodayUsageLogs(dao, statsByPkg)
+                usageStatsHelper.syncRecentUsageLogs(dao)
             }
+            usageStatsHelper.enforceRetentionPolicy(dao)
             val savedRulePackages = uiState.value.appRulesByPackage.keys
             _topApps.value = if (currentPermissions.usageAccessGranted) {
                 usageStatsHelper.getTodayTopApps(limit = 8, statsByPkg = statsByPkg)
@@ -330,11 +340,13 @@ class MainScreenViewModel(application: Application) : AndroidViewModel(applicati
                 statsByPkg = statsByPkg,
                 includeAllLaunchable = false
             )
-            _allLaunchableApps.value = usageStatsHelper.getDistractingApps(
+            val launchable = usageStatsHelper.getDistractingApps(
                 savedRulePackages = savedRulePackages,
                 statsByPkg = statsByPkg,
                 includeAllLaunchable = true
             )
+            _allLaunchableApps.value = launchable
+            _appDisplayNames.value = launchable.associate { it.packageName to it.appName }
         }
     }
 
@@ -617,6 +629,10 @@ class MainScreenViewModel(application: Application) : AndroidViewModel(applicati
 
     fun setDailyReclaimGoalMinutes(minutes: Int) {
         viewModelScope.launch { preferences.setDailyReclaimGoalMinutes(minutes) }
+    }
+
+    fun setDailyScreenTimeGoalMinutes(minutes: Int) {
+        viewModelScope.launch { preferences.setDailyScreenTimeGoalMinutes(minutes) }
     }
 
     fun setComparisonUnit(unit: ReclaimCalculator.ComparisonUnit) {

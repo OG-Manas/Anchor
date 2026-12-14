@@ -1,30 +1,56 @@
 package com.anchor.focus.ui.main
 
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasScrollAction
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollToKey
+import androidx.compose.ui.test.performScrollToNode
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.filters.MediumTest
+import com.anchor.focus.core.permissions.PermissionHealthState
+import com.anchor.focus.data.local.CompletedFocusSessionEntity
+import com.anchor.focus.data.local.InterventionLogEntity
+import com.anchor.focus.data.local.InterventionTypes
+import com.anchor.focus.data.local.UsageLogEntity
+import com.anchor.focus.data.preferences.AnchorSettings
+import com.anchor.focus.data.reclaim.ReclaimCalculator
+import com.anchor.focus.data.usage.AppUsageSummary
+import com.anchor.focus.service.LiveMonitorState
 import com.anchor.focus.ui.theme.AnchorTheme
 import com.anchor.focus.ui.theme.ThemeMode
+import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
+import org.junit.runner.RunWith
 
+@MediumTest
+@RunWith(AndroidJUnit4::class)
 class MainScreenTest {
 
     @get:Rule
     val composeTestRule = createComposeRule()
 
     @Test
-    fun dashboardRendersFourDestinations() {
+    fun dashboardRendersFourDestinationsAndSupportsTabNavigation() {
+        var currentTab by mutableStateOf(AnchorTab.TODAY)
+
         composeTestRule.setContent {
             AnchorTheme(themeMode = ThemeMode.DARK) {
                 MainScreenContent(
                     uiState = DashboardUiState(),
-                    selectedTab = AnchorTab.TODAY,
-                    onSelectTab = {},
+                    selectedTab = currentTab,
+                    onSelectTab = { currentTab = it },
                     onToggleMaster = {},
                     onPauseProtection = {},
                     onResumeProtection = {},
                     onSelectBudget = {},
+                    onSetDailyScreenTimeGoal = {},
                     onToggleBePresent = {},
                     onToggleNoScroll = {},
                     onToggleBlockWholeTikTok = {},
@@ -59,5 +85,151 @@ class MainScreenTest {
         composeTestRule.onNodeWithText("Control").assertIsDisplayed()
         composeTestRule.onNodeWithText("Focus").assertIsDisplayed()
         composeTestRule.onNodeWithText("You").assertIsDisplayed()
+
+        composeTestRule.onNodeWithText("Control").performClick()
+        composeTestRule.runOnIdle {
+            assertEquals(AnchorTab.CONTROL, currentTab)
+        }
+    }
+
+    @Test
+    fun todayLightThemeShowsHonestUnavailableAndBaselineMessagesWhenPermissionsMissing() {
+        composeTestRule.setContent {
+            AnchorTheme(themeMode = ThemeMode.LIGHT) {
+                TodayTab(
+                    uiState = DashboardUiState(
+                        permissions = PermissionHealthState(usageAccessGranted = false)
+                    ),
+                    onToggleMaster = {},
+                    onSetDailyScreenTimeGoal = {},
+                    onEditAppRule = {},
+                    onResetCircuit = {},
+                    onOpenControlTab = {},
+                    onOpenFocusTab = {},
+                    onOpenYouTab = {}
+                )
+            }
+        }
+
+        composeTestRule.onNodeWithText("ESTIMATE").assertIsDisplayed()
+        composeTestRule.onNodeWithText("No saved estimate yet").assertIsDisplayed()
+        composeTestRule.onNodeWithText("Screen time unavailable").assertIsDisplayed()
+        composeTestRule.onNode(hasScrollAction()).performScrollToKey("daily_screen_time_goal")
+        composeTestRule.onNodeWithText("1 hour").assertIsDisplayed()
+        composeTestRule.onNodeWithText("2 hours").assertIsDisplayed()
+        composeTestRule.onNodeWithText("Custom").assertIsDisplayed()
+    }
+
+    @Test
+    fun todayGoalSelectionAndWeeklyBreakdownRenderRealMetricsWithoutFakeData() {
+        var updatedGoalMinutes = 0
+        val todayKey = "2026-12-14"
+        val yesterdayKey = "2026-12-13"
+        val uiState = DashboardUiState(
+            settings = AnchorSettings(
+                dailyReclaimGoalMinutes = 30,
+                dailyScreenTimeGoalMinutes = 120
+            ),
+            permissions = PermissionHealthState(
+                usageAccessGranted = true,
+                accessibilityEnabled = true,
+                batteryOptimizationIgnored = true
+            ),
+            monitorState = LiveMonitorState(foregroundServiceRunning = true),
+            topApps = listOf(
+                AppUsageSummary("com.instagram.android", "Instagram", 42, 42 * 60_000L, openCount = 12)
+            ),
+            totalOpensToday = 12,
+            reclaimOverview = ReclaimCalculator.computeOverview(
+                todayActualMillis = 42 * 60_000L,
+                todayReclaimedSeconds = 720,
+                dailyGoalMinutes = 30,
+                priorDaysActualMillis = listOf(50 * 60_000L), // < 7 days -> building baseline
+                dailyScreenTimeGoalMinutes = 120
+            ),
+            todayInterventions = listOf(
+                InterventionLogEntity(
+                    id = 1,
+                    dateKey = todayKey,
+                    timestampMillis = 1_797_170_000_000L,
+                    packageName = "com.instagram.android",
+                    appName = "Instagram Reels",
+                    interventionType = InterventionTypes.NO_SCROLL,
+                    userLeft = true,
+                    estimatedSavedSeconds = 420
+                )
+            ),
+            completedFocusToday = listOf(
+                CompletedFocusSessionEntity(
+                    id = 1,
+                    dateKey = todayKey,
+                    startMillis = 1_797_165_000_000L,
+                    endMillis = 1_797_166_500_000L,
+                    plannedMinutes = 25,
+                    actualSeconds = 1500,
+                    modeName = "DEEP_FOCUS",
+                    completed = true,
+                    estimatedReclaimedSeconds = 1500
+                )
+            ),
+            weeklyStats = listOf(
+                ReclaimCalculator.DailyStats(
+                    dateKey = yesterdayKey,
+                    actualScreenTimeMillis = 0L,
+                    estimatedReclaimedSeconds = null,
+                    nightScreenTimeMillis = 0L,
+                    interventionCount = 0,
+                    leftCount = 0,
+                    dailyScreenTimeGoalMinutes = 120,
+                    hasTrackedUsage = false
+                ),
+                ReclaimCalculator.DailyStats(
+                    dateKey = todayKey,
+                    actualScreenTimeMillis = 42 * 60_000L,
+                    estimatedReclaimedSeconds = 720,
+                    nightScreenTimeMillis = 0L,
+                    interventionCount = 1,
+                    leftCount = 1,
+                    dailyScreenTimeGoalMinutes = 120,
+                    screenTimeGoalProgress = 0.35f,
+                    hasTrackedUsage = true
+                )
+            ),
+            usageLogsByDate = mapOf(
+                todayKey to listOf(
+                    UsageLogEntity(1, todayKey, "com.instagram.android", 42 * 60_000L, openCount = 12)
+                )
+            ),
+            appDisplayNames = mapOf("com.instagram.android" to "Instagram")
+        )
+
+        composeTestRule.setContent {
+            AnchorTheme(themeMode = ThemeMode.DARK) {
+                TodayTab(
+                    uiState = uiState,
+                    onToggleMaster = {},
+                    onSetDailyScreenTimeGoal = { updatedGoalMinutes = it },
+                    onEditAppRule = {},
+                    onResetCircuit = {},
+                    onOpenControlTab = {},
+                    onOpenFocusTab = {},
+                    onOpenYouTab = {}
+                )
+            }
+        }
+
+        composeTestRule.onNodeWithText("12 min").assertIsDisplayed()
+        composeTestRule.onNodeWithText("Building your 7-day baseline (1/7 days).").assertIsDisplayed()
+        composeTestRule.onNode(hasScrollAction()).performScrollToKey("daily_screen_time_goal")
+        composeTestRule.onNodeWithText("1 hour").performClick()
+        composeTestRule.runOnIdle {
+            assertEquals(60, updatedGoalMinutes)
+        }
+        composeTestRule.onNode(hasScrollAction()).performScrollToKey("weekly_reclaim_insights")
+        composeTestRule.onNodeWithText("Weekly Insights").assertIsDisplayed()
+        composeTestRule.onNode(hasScrollAction()).performScrollToKey("anchor_activity")
+        composeTestRule.onNodeWithText("Anchor Activity").assertIsDisplayed()
+        composeTestRule.onNode(hasScrollAction()).performScrollToNode(hasText("Deep Focus"))
+        composeTestRule.onNodeWithText("Deep Focus").assertIsDisplayed()
     }
 }

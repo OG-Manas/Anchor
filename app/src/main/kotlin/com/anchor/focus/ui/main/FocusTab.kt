@@ -35,6 +35,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.anchor.focus.data.local.CompletedFocusSessionEntity
 import com.anchor.focus.service.FocusMode
+import com.anchor.focus.ui.design.AnchorCard
 
 @Composable
 internal fun FocusTab(

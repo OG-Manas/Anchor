@@ -22,6 +22,7 @@ object PersonalDataExporter {
             "preferences",
             JSONObject().apply {
                 put("dailyReclaimGoalMinutes", settings.dailyReclaimGoalMinutes)
+                put("dailyScreenTimeGoalMinutes", settings.dailyScreenTimeGoalMinutes)
                 put("comparisonUnit", settings.comparisonUnit.name)
                 put("shortFormDailyLimitMinutes", settings.shortFormDailyLimitMinutes)
                 put("themeMode", settings.themeMode.name)
@@ -74,7 +75,7 @@ object PersonalDataExporter {
                             put("appName", i.appName)
                             put("type", i.interventionType)
                             put("userLeft", i.userLeft)
-                            put("estimatedSavedSeconds", i.estimatedSavedSeconds)
+                            put("estimatedSavedSeconds", i.estimatedSavedSeconds ?: JSONObject.NULL)
                         }
                     )
                 }

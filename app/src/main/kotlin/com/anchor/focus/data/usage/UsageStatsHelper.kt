@@ -9,60 +9,83 @@ import com.anchor.focus.core.permissions.PermissionHealthChecker
 import com.anchor.focus.data.local.AnchorDao
 import com.anchor.focus.data.local.UsageLogEntity
 import java.time.LocalDate
-import java.util.Calendar
+import java.time.ZoneId
 
 data class AppUsageSummary(
     val packageName: String,
     val appName: String,
     val foregroundMinutes: Int,
     val foregroundMillis: Long,
-    val openCount: Int = 0
+    val openCount: Int = 0,
+    val openCountAvailable: Boolean = true
 )
 
 class UsageStatsHelper(private val context: Context) {
 
-    fun getTodayUsageStatsByPackage(): Map<String, UsageSessionAggregator.PackageUsageStats> {
+    companion object {
+        private const val PRE_WINDOW_LOOKBACK_MILLIS = 6L * 3_600_000L
+        const val DEFAULT_RETENTION_DAYS = 90L
+        private const val MIN_TRACKED_APP_MILLIS = 15_000L
+    }
+
+    fun getTodayUsageStatsByPackage(
+        nowMillis: Long = System.currentTimeMillis()
+    ): Map<String, UsageSessionAggregator.PackageUsageStats> {
+        val zone = ZoneId.systemDefault()
+        val startOfDay = LocalDate.now(zone).atStartOfDay(zone).toInstant().toEpochMilli()
+        return queryUsageStatsForWindow(startOfDay, nowMillis)
+    }
+
+    fun queryUsageStatsForWindow(
+        windowStartMillis: Long,
+        windowEndMillis: Long
+    ): Map<String, UsageSessionAggregator.PackageUsageStats> {
         if (!PermissionHealthChecker.hasUsageStatsPermission(context)) return emptyMap()
+        if (windowEndMillis <= windowStartMillis) return emptyMap()
 
         val usageStatsManager =
-            context.getSystemService(Context.USAGE_STATS_SERVICE) as UsageStatsManager
+            context.getSystemService(Context.USAGE_STATS_SERVICE) as? UsageStatsManager ?: return emptyMap()
 
-        val calendar = Calendar.getInstance().apply {
-            set(Calendar.HOUR_OF_DAY, 0)
-            set(Calendar.MINUTE, 0)
-            set(Calendar.SECOND, 0)
-            set(Calendar.MILLISECOND, 0)
-        }
-        val startOfDay = calendar.timeInMillis
-        val now = System.currentTimeMillis()
+        val queryStart = (windowStartMillis - PRE_WINDOW_LOOKBACK_MILLIS).coerceAtLeast(0L)
+        val events = try {
+            usageStatsManager.queryEvents(queryStart, windowEndMillis)
+        } catch (_: SecurityException) {
+            null
+        } ?: return emptyMap()
 
-        val events = usageStatsManager.queryEvents(startOfDay, now) ?: return emptyMap()
         val event = UsageEvents.Event()
         val rawEvents = ArrayList<UsageSessionAggregator.RawUsageEvent>()
 
         while (events.hasNextEvent()) {
             events.getNextEvent(event)
-            val pkg = event.packageName ?: continue
             val type = event.eventType
-            if (type == UsageEvents.Event.ACTIVITY_RESUMED ||
-                type == UsageEvents.Event.ACTIVITY_PAUSED ||
-                type == UsageEvents.Event.ACTIVITY_STOPPED
-            ) {
-                rawEvents.add(
-                    UsageSessionAggregator.RawUsageEvent(
-                        packageName = pkg,
-                        className = event.className,
-                        eventType = type,
-                        timestampMillis = event.timeStamp
-                    )
+            val isLifecycle = type == UsageSessionAggregator.EVENT_RESUMED ||
+                type == UsageSessionAggregator.EVENT_PAUSED ||
+                type == UsageSessionAggregator.EVENT_STOPPED
+            val isBoundary = type == UsageSessionAggregator.EVENT_SCREEN_INTERACTIVE ||
+                type == UsageSessionAggregator.EVENT_SCREEN_NON_INTERACTIVE ||
+                type == UsageSessionAggregator.EVENT_KEYGUARD_SHOWN ||
+                type == UsageSessionAggregator.EVENT_DEVICE_SHUTDOWN
+
+            if (!isLifecycle && !isBoundary) continue
+
+            val pkg = event.packageName.orEmpty()
+            if (isLifecycle && pkg.isBlank()) continue
+
+            rawEvents.add(
+                UsageSessionAggregator.RawUsageEvent(
+                    packageName = pkg,
+                    className = event.className,
+                    eventType = type,
+                    timestampMillis = event.timeStamp
                 )
-            }
+            )
         }
 
         return UsageSessionAggregator.computeUsageStatsByPackage(
             events = rawEvents,
-            startOfDayMillis = startOfDay,
-            nowMillis = now,
+            startOfDayMillis = windowStartMillis,
+            nowMillis = windowEndMillis,
             excludedPackage = context.packageName
         )
     }
@@ -78,12 +101,62 @@ class UsageStatsHelper(private val context: Context) {
         dao: AnchorDao,
         statsByPkg: Map<String, UsageSessionAggregator.PackageUsageStats> = getTodayUsageStatsByPackage()
     ) {
+        syncUsageLogsForDate(dao, LocalDate.now(), statsByPkg)
+    }
+
+    /**
+     * Backfills recent days within Android's UsageEvents retention window so weekly baseline
+     * reflects real historical device activity even if Anchor was not opened every day.
+     */
+    suspend fun syncRecentUsageLogs(
+        dao: AnchorDao,
+        daysBack: Int = 6,
+        nowMillis: Long = System.currentTimeMillis()
+    ) {
+        if (!PermissionHealthChecker.hasUsageStatsPermission(context)) return
+        val zone = ZoneId.systemDefault()
+        val today = LocalDate.now(zone)
+
+        for (offset in 1..daysBack.coerceIn(1, 7)) {
+            val targetDate = today.minusDays(offset.toLong())
+            val dateKey = targetDate.toString()
+            val existing = dao.getUsageLogsForDate(dateKey)
+            if (existing.isNotEmpty()) continue
+
+            val dayStart = targetDate.atStartOfDay(zone).toInstant().toEpochMilli()
+            val dayEnd = targetDate.plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli()
+                .coerceAtMost(nowMillis)
+            val stats = queryUsageStatsForWindow(dayStart, dayEnd)
+            if (stats.isNotEmpty()) {
+                syncUsageLogsForDate(dao, targetDate, stats)
+            }
+        }
+    }
+
+    suspend fun enforceRetentionPolicy(
+        dao: AnchorDao,
+        retentionDays: Long = DEFAULT_RETENTION_DAYS,
+        nowMillis: Long = System.currentTimeMillis()
+    ) {
+        val safeDays = retentionDays.coerceAtLeast(7L)
+        val cutoffDateKey = LocalDate.now().minusDays(safeDays).toString()
+        val cutoffMillis = nowMillis - safeDays * 86_400_000L
+        dao.deleteUsageLogsOlderThan(cutoffDateKey)
+        dao.deleteInterventionsOlderThan(cutoffMillis)
+        dao.deleteCompletedFocusOlderThan(cutoffMillis)
+    }
+
+    private suspend fun syncUsageLogsForDate(
+        dao: AnchorDao,
+        date: LocalDate,
+        statsByPkg: Map<String, UsageSessionAggregator.PackageUsageStats>
+    ) {
         if (statsByPkg.isEmpty()) return
-        val dateKey = LocalDate.now().toString()
+        val dateKey = date.toString()
         val pm = context.packageManager
 
         for ((pkg, stats) in statsByPkg) {
-            if (stats.foregroundMillis < 30_000L) continue
+            if (stats.foregroundMillis < MIN_TRACKED_APP_MILLIS) continue
             resolveAppName(pm, pkg) ?: continue
             val existing = dao.getUsageLog(dateKey, pkg)
             dao.upsertUsageLog(
@@ -109,17 +182,28 @@ class UsageStatsHelper(private val context: Context) {
         return statsByPkg.entries
             .sortedByDescending { it.value.foregroundMillis }
             .mapNotNull { (pkg, stats) ->
-                if (stats.foregroundMillis < 30_000L) return@mapNotNull null
+                if (stats.foregroundMillis < MIN_TRACKED_APP_MILLIS) return@mapNotNull null
                 val label = resolveAppName(pm, pkg) ?: return@mapNotNull null
                 AppUsageSummary(
                     packageName = pkg,
                     appName = label,
                     foregroundMinutes = (stats.foregroundMillis / 60_000L).toInt(),
                     foregroundMillis = stats.foregroundMillis,
-                    openCount = stats.openCount
+                    openCount = stats.openCount,
+                    openCountAvailable = true
                 )
             }
             .take(limit)
+    }
+
+    fun resolveDisplayNames(packageNames: Collection<String>): Map<String, String> {
+        if (packageNames.isEmpty()) return emptyMap()
+        val pm = context.packageManager
+        val result = HashMap<String, String>(packageNames.size)
+        for (pkg in packageNames) {
+            resolveAppName(pm, pkg)?.let { result[pkg] = it }
+        }
+        return result
     }
 
     fun getDistractingApps(
@@ -159,7 +243,8 @@ class UsageStatsHelper(private val context: Context) {
                     appName = label,
                     foregroundMinutes = (usedMillis / 60_000L).toInt(),
                     foregroundMillis = usedMillis,
-                    openCount = stats?.openCount ?: 0
+                    openCount = stats?.openCount ?: 0,
+                    openCountAvailable = stats != null
                 )
             )
         }

@@ -79,7 +79,7 @@ private val WarmIvoryColorScheme = lightColorScheme(
 
 @Composable
 fun AnchorTheme(
-    themeMode: ThemeMode = ThemeMode.DARK,
+    themeMode: ThemeMode = ThemeMode.SYSTEM,
     darkTheme: Boolean = when (themeMode) {
         ThemeMode.SYSTEM -> isSystemInDarkTheme()
         ThemeMode.LIGHT -> false

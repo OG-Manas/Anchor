@@ -11,10 +11,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.widthIn
@@ -25,12 +22,7 @@ import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.Timer
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
-import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
-import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -58,6 +50,8 @@ import com.anchor.focus.data.reclaim.ReclaimCalculator
 import com.anchor.focus.data.usage.AppUsageSummary
 import com.anchor.focus.service.FocusMode
 import com.anchor.focus.service.LiveMonitorState
+import com.anchor.focus.ui.design.AnchorBottomNavigation
+import com.anchor.focus.ui.design.AnchorNavigationItem
 import com.anchor.focus.ui.theme.AnchorTheme
 import com.anchor.focus.ui.theme.ThemeMode
 
@@ -126,6 +120,7 @@ fun MainScreen(
         onPauseProtection = viewModel::pauseProtectionForMinutes,
         onResumeProtection = viewModel::resumeProtectionNow,
         onSelectBudget = viewModel::setShortFormDailyLimit,
+        onSetDailyScreenTimeGoal = viewModel::setDailyScreenTimeGoalMinutes,
         onToggleBePresent = viewModel::toggleBePresent,
         onToggleNoScroll = viewModel::toggleNoScroll,
         onToggleBlockWholeTikTok = viewModel::toggleBlockWholeTikTok,
@@ -266,6 +261,7 @@ internal fun MainScreenContent(
     onPauseProtection: (Int) -> Unit,
     onResumeProtection: () -> Unit,
     onSelectBudget: (Int) -> Unit,
+    onSetDailyScreenTimeGoal: (Int) -> Unit,
     onToggleBePresent: (Boolean) -> Unit,
     onToggleNoScroll: (Boolean) -> Unit,
     onToggleBlockWholeTikTok: (Boolean) -> Unit,
@@ -294,40 +290,21 @@ internal fun MainScreenContent(
     onClearHistory: () -> Unit,
     onResetAnchor: () -> Unit
 ) {
+    val navItems = remember {
+        AnchorTab.entries.map { tab ->
+            AnchorNavigationItem(id = tab.name, label = tab.label, icon = tab.icon)
+        }
+    }
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
         bottomBar = {
-            Column {
-                HorizontalDivider(
-                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
-                )
-                NavigationBar(
-                    containerColor = MaterialTheme.colorScheme.surface,
-                    tonalElevation = 0.dp
-                ) {
-                    AnchorTab.entries.forEach { tab ->
-                        val selected = selectedTab == tab
-                        NavigationBarItem(
-                            selected = selected,
-                            onClick = { onSelectTab(tab) },
-                            icon = {
-                                Icon(
-                                    imageVector = tab.icon,
-                                    contentDescription = null
-                                )
-                            },
-                            label = { Text(tab.label) },
-                            colors = NavigationBarItemDefaults.colors(
-                                selectedIconColor = MaterialTheme.colorScheme.primary,
-                                selectedTextColor = MaterialTheme.colorScheme.primary,
-                                unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                                unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                                indicatorColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)
-                            )
-                        )
-                    }
+            AnchorBottomNavigation(
+                items = navItems,
+                selectedId = selectedTab.name,
+                onSelect = { id ->
+                    AnchorTab.entries.firstOrNull { it.name == id }?.let(onSelectTab)
                 }
-            }
+            )
         }
     ) { innerPadding ->
         Box(
@@ -348,6 +325,7 @@ internal fun MainScreenContent(
                     AnchorTab.TODAY -> TodayTab(
                         uiState = uiState,
                         onToggleMaster = onToggleMaster,
+                        onSetDailyScreenTimeGoal = onSetDailyScreenTimeGoal,
                         onEditAppRule = onEditAppRule,
                         onResetCircuit = onResetCircuit,
                         onOpenControlTab = { onSelectTab(AnchorTab.CONTROL) },
@@ -425,13 +403,12 @@ private fun previewUiState(): DashboardUiState = DashboardUiState(
         foregroundServiceRunning = true,
         accessibilityConnected = true
     ),
-    reclaimOverview = ReclaimCalculator.ReclaimOverview(
-        actualScreenTimeMillis = 110 * 60_000L,
-        estimatedReclaimedSeconds = 22 * 60,
+    reclaimOverview = ReclaimCalculator.computeOverview(
+        todayActualMillis = 110 * 60_000L,
+        todayReclaimedSeconds = 22 * 60,
         dailyGoalMinutes = 30,
-        goalProgress = 0.73f,
-        sevenDayAverageMillis = 135 * 60_000L,
-        changeVsAveragePercent = -18
+        priorDaysActualMillis = List(7) { 135 * 60_000L },
+        dailyScreenTimeGoalMinutes = 120
     ),
     totalOpensToday = 29,
     topApps = listOf(
@@ -466,6 +443,7 @@ private fun PreviewHost() {
         onPauseProtection = {},
         onResumeProtection = {},
         onSelectBudget = {},
+        onSetDailyScreenTimeGoal = {},
         onToggleBePresent = {},
         onToggleNoScroll = {},
         onToggleBlockWholeTikTok = {},

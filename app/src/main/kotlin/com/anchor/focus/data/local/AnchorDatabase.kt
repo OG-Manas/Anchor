@@ -15,7 +15,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         InterventionLogEntity::class,
         CompletedFocusSessionEntity::class
     ],
-    version = 3,
+    version = 4,
     exportSchema = true
 )
 abstract class AnchorDatabase : RoomDatabase() {
@@ -74,6 +74,75 @@ abstract class AnchorDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_3_4: Migration = object : Migration(3, 4) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                // Deduplicate any historical usage_logs rows for the same (dateKey, packageName) before adding unique index
+                db.execSQL(
+                    """
+                    DELETE FROM `usage_logs`
+                    WHERE `id` NOT IN (
+                        SELECT MAX(`id`) FROM `usage_logs` GROUP BY `dateKey`, `packageName`
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    "CREATE UNIQUE INDEX IF NOT EXISTS `index_usage_logs_dateKey_packageName` ON `usage_logs` (`dateKey`, `packageName`)"
+                )
+
+                // Rebuild intervention_logs so estimatedSavedSeconds is nullable INTEGER and indexes cover timestamp & packageName
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `intervention_logs_new` (
+                        `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        `dateKey` TEXT NOT NULL,
+                        `timestampMillis` INTEGER NOT NULL,
+                        `packageName` TEXT NOT NULL,
+                        `appName` TEXT NOT NULL,
+                        `interventionType` TEXT NOT NULL,
+                        `userLeft` INTEGER NOT NULL,
+                        `estimatedSavedSeconds` INTEGER
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    """
+                    INSERT INTO `intervention_logs_new` (
+                        `id`, `dateKey`, `timestampMillis`, `packageName`, `appName`, `interventionType`, `userLeft`, `estimatedSavedSeconds`
+                    )
+                    SELECT
+                        `id`,
+                        `dateKey`,
+                        `timestampMillis`,
+                        `packageName`,
+                        `appName`,
+                        CASE
+                            WHEN `interventionType` IN ('BE_PRESENT', 'NO_SCROLL') THEN `interventionType`
+                            ELSE 'BE_PRESENT'
+                        END,
+                        `userLeft`,
+                        CASE
+                            WHEN `userLeft` = 1 AND `estimatedSavedSeconds` > 0 THEN `estimatedSavedSeconds`
+                            ELSE NULL
+                        END
+                    FROM `intervention_logs`
+                    """.trimIndent()
+                )
+                db.execSQL("DROP TABLE `intervention_logs`")
+                db.execSQL("ALTER TABLE `intervention_logs_new` RENAME TO `intervention_logs`")
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_intervention_logs_dateKey` ON `intervention_logs` (`dateKey`)"
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_intervention_logs_timestampMillis` ON `intervention_logs` (`timestampMillis`)"
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_intervention_logs_packageName` ON `intervention_logs` (`packageName`)"
+                )
+            }
+        }
+
+        val ALL_MIGRATIONS = arrayOf(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
+
         fun getInstance(context: Context): AnchorDatabase {
             return INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
@@ -81,8 +150,7 @@ abstract class AnchorDatabase : RoomDatabase() {
                     AnchorDatabase::class.java,
                     "anchor_focus.db"
                 )
-                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
-                    .fallbackToDestructiveMigration(dropAllTables = false)
+                    .addMigrations(*ALL_MIGRATIONS)
                     .build()
                     .also { INSTANCE = it }
             }
