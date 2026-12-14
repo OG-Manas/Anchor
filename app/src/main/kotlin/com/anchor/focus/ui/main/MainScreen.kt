@@ -109,10 +109,11 @@ fun MainScreen(
         onSelectTab = { selectedTab = it },
         onToggleMaster = viewModel::toggleMasterProtection,
         onSelectBudget = viewModel::setShortFormDailyLimit,
-        onToggleTimeBox = viewModel::toggleTimeBoxedPromptForApp,
+        onCycleAppRuleMode = viewModel::cycleAppRuleMode,
         onResetCircuit = viewModel::resetCircuitBreaker,
         onToggleBePresent = viewModel::toggleBePresent,
         onToggleNoScroll = viewModel::toggleNoScroll,
+        onToggleBlockWholeTikTok = viewModel::toggleBlockWholeTikTok,
         onToggleStrict = viewModel::toggleStrictMode,
         onOpenPinSetup = viewModel::requestPinSetupOrUpdate,
         onGrantUsage = { context.startActivity(PermissionHealthChecker.usageAccessIntent(context)) },
@@ -150,10 +151,11 @@ private fun MainScreenContent(
     onSelectTab: (AnchorTab) -> Unit,
     onToggleMaster: (Boolean) -> Unit,
     onSelectBudget: (Int) -> Unit,
-    onToggleTimeBox: (AppUsageSummary, Boolean) -> Unit,
+    onCycleAppRuleMode: (AppUsageSummary) -> Unit,
     onResetCircuit: () -> Unit,
     onToggleBePresent: (Boolean) -> Unit,
     onToggleNoScroll: (Boolean) -> Unit,
+    onToggleBlockWholeTikTok: (Boolean) -> Unit,
     onToggleStrict: (Boolean) -> Unit,
     onOpenPinSetup: () -> Unit,
     onGrantUsage: () -> Unit,
@@ -227,9 +229,10 @@ private fun MainScreenContent(
                         uiState = uiState,
                         onToggleBePresent = onToggleBePresent,
                         onToggleNoScroll = onToggleNoScroll,
+                        onToggleBlockWholeTikTok = onToggleBlockWholeTikTok,
                         onToggleStrict = onToggleStrict,
                         onOpenPinSetup = onOpenPinSetup,
-                        onToggleTimeBox = onToggleTimeBox,
+                        onCycleAppRuleMode = onCycleAppRuleMode,
                         onOpenSystemTab = { onSelectTab(AnchorTab.SYSTEM) }
                     )
 
@@ -383,11 +386,16 @@ private fun TodayTab(
                     AnchorCard {
                         Column(modifier = Modifier.padding(vertical = 4.dp)) {
                             topFour.forEachIndexed { index, app ->
-                                val hasPrompt = (uiState.appRulesByPackage[app.packageName]?.breathingDelaySeconds ?: 0) > 0
+                                val rule = uiState.appRulesByPackage[app.packageName]
+                                val ruleMode = when {
+                                    rule?.isBlocked == true -> AppRuleMode.BLOCKED
+                                    (rule?.breathingDelaySeconds ?: 0) > 0 -> AppRuleMode.TIME_BOX
+                                    else -> AppRuleMode.OFF
+                                }
                                 AppUsageInsightRow(
                                     app = app,
                                     maxMinutes = maxMinutes,
-                                    promptEnabled = hasPrompt
+                                    ruleMode = ruleMode
                                 )
                                 if (index < topFour.lastIndex) {
                                     HorizontalDivider(
@@ -413,9 +421,10 @@ private fun RulesTab(
     uiState: DashboardUiState,
     onToggleBePresent: (Boolean) -> Unit,
     onToggleNoScroll: (Boolean) -> Unit,
+    onToggleBlockWholeTikTok: (Boolean) -> Unit,
     onToggleStrict: (Boolean) -> Unit,
     onOpenPinSetup: () -> Unit,
-    onToggleTimeBox: (AppUsageSummary, Boolean) -> Unit,
+    onCycleAppRuleMode: (AppUsageSummary) -> Unit,
     onOpenSystemTab: () -> Unit
 ) {
     LazyColumn(
@@ -446,10 +455,22 @@ private fun RulesTab(
                     )
                     RuleToggleRow(
                         title = "Short-Form Blocker",
-                        subtitle = "Block Reels, Shorts & TikTok feeds",
+                        subtitle = "Block Reels, Shorts & Spotlight feeds",
                         checked = uiState.settings.noScrollEnabled,
                         onCheckedChange = onToggleNoScroll
                     )
+                    if (uiState.settings.noScrollEnabled) {
+                        HorizontalDivider(
+                            modifier = Modifier.padding(horizontal = 18.dp),
+                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
+                        )
+                        RuleToggleRow(
+                            title = "TikTok Full-App Block",
+                            subtitle = "TikTok is feed-only; blocks entire app",
+                            checked = uiState.settings.blockWholeTikTokEnabled,
+                            onCheckedChange = onToggleBlockWholeTikTok
+                        )
+                    }
                 }
             }
         }
@@ -507,11 +528,18 @@ private fun RulesTab(
 
         item(key = "app_timebox_list") {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text(
-                    text = "App Time-Box List",
-                    style = MaterialTheme.typography.titleLarge,
-                    color = MaterialTheme.colorScheme.onBackground
-                )
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(
+                        text = "App Controls",
+                        style = MaterialTheme.typography.titleLarge,
+                        color = MaterialTheme.colorScheme.onBackground
+                    )
+                    Text(
+                        text = "Tap an app to cycle: Off \u2192 Prompted \u2192 Blocked",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
 
                 if (!uiState.permissions.usageAccessGranted) {
                     AnchorCard {
@@ -547,11 +575,16 @@ private fun RulesTab(
                     AnchorCard {
                         Column(modifier = Modifier.padding(vertical = 4.dp)) {
                             uiState.topApps.forEachIndexed { index, app ->
-                                val hasPrompt = (uiState.appRulesByPackage[app.packageName]?.breathingDelaySeconds ?: 0) > 0
+                                val rule = uiState.appRulesByPackage[app.packageName]
+                                val ruleMode = when {
+                                    rule?.isBlocked == true -> AppRuleMode.BLOCKED
+                                    (rule?.breathingDelaySeconds ?: 0) > 0 -> AppRuleMode.TIME_BOX
+                                    else -> AppRuleMode.OFF
+                                }
                                 AppUsageRow(
                                     app = app,
-                                    promptEnabled = hasPrompt,
-                                    onTogglePrompt = { checked -> onToggleTimeBox(app, checked) }
+                                    ruleMode = ruleMode,
+                                    onCycleMode = { onCycleAppRuleMode(app) }
                                 )
                                 if (index < uiState.topApps.lastIndex) {
                                     HorizontalDivider(
@@ -877,10 +910,11 @@ private fun MainScreenDarkPreview() {
             onSelectTab = {},
             onToggleMaster = {},
             onSelectBudget = {},
-            onToggleTimeBox = { _, _ -> },
+            onCycleAppRuleMode = {},
             onResetCircuit = {},
             onToggleBePresent = {},
             onToggleNoScroll = {},
+            onToggleBlockWholeTikTok = {},
             onToggleStrict = {},
             onOpenPinSetup = {},
             onGrantUsage = {},
@@ -903,10 +937,11 @@ private fun MainScreenLightPreview() {
             onSelectTab = {},
             onToggleMaster = {},
             onSelectBudget = {},
-            onToggleTimeBox = { _, _ -> },
+            onCycleAppRuleMode = {},
             onResetCircuit = {},
             onToggleBePresent = {},
             onToggleNoScroll = {},
+            onToggleBlockWholeTikTok = {},
             onToggleStrict = {},
             onOpenPinSetup = {},
             onGrantUsage = {},

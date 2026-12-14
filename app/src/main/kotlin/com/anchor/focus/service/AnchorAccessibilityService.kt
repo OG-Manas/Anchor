@@ -78,6 +78,15 @@ class AnchorAccessibilityService : AccessibilityService() {
         serviceScope.launch {
             app.preferences.settingsFlow.collectLatest { settings ->
                 currentSettings = settings
+                val now = System.currentTimeMillis()
+                settings.timeBoxUnlocks.forEach { (pkg, until) ->
+                    if (until > now) {
+                        val existing = timeBoxedUnlockUntilMillis[pkg] ?: 0L
+                        if (until > existing) {
+                            timeBoxedUnlockUntilMillis[pkg] = until
+                        }
+                    }
+                }
             }
         }
         serviceScope.launch {
@@ -152,7 +161,8 @@ class AnchorAccessibilityService : AccessibilityService() {
             val inspection = ruleEngine.inspectForShortForm(
                 packageName = pkg,
                 rootNode = root,
-                collectInspectorIds = settings.nodeInspectorEnabled
+                collectInspectorIds = settings.nodeInspectorEnabled,
+                allowWholeAppBlock = settings.blockWholeTikTokEnabled
             )
 
             if (settings.nodeInspectorEnabled && inspection.inspectedViewIds.isNotEmpty()) {
@@ -167,16 +177,19 @@ class AnchorAccessibilityService : AccessibilityService() {
     }
 
     private fun handleBePresentRule(pkg: String, settings: AnchorSettings) {
-        if (!settings.bePresentEnabled) return
         val rule = appRulesByPackage[pkg] ?: return
-        if (!rule.isBlocked && rule.breathingDelaySeconds <= 0) return
+        val enforceBlock = rule.isBlocked
+        val enforcePrompt = settings.bePresentEnabled && rule.breathingDelaySeconds > 0
+        if (!enforceBlock && !enforcePrompt) return
 
-        val unlockedUntil = timeBoxedUnlockUntilMillis[pkg] ?: 0L
-        if (System.currentTimeMillis() < unlockedUntil) return
+        if (!enforceBlock) {
+            val unlockedUntil = timeBoxedUnlockUntilMillis[pkg] ?: settings.timeBoxUnlocks[pkg] ?: 0L
+            if (System.currentTimeMillis() < unlockedUntil) return
+        }
 
         mainHandler.post {
             if (overlayManager.isShowing()) return@post
-            val subtitle = if (rule.isBlocked) {
+            val subtitle = if (enforceBlock) {
                 "This app is blocked by your Focus Rules."
             } else {
                 "How long do you need ${rule.appName}?"
@@ -184,9 +197,14 @@ class AnchorAccessibilityService : AccessibilityService() {
             overlayManager.showTimeBoxedPrompt(
                 appName = rule.appName,
                 subtitle = subtitle,
-                allowTimeBoxedUnlocks = !rule.isBlocked,
+                allowTimeBoxedUnlocks = !enforceBlock,
                 onUnlockMinutes = { mins ->
-                    timeBoxedUnlockUntilMillis[pkg] = System.currentTimeMillis() + (mins * 60_000L)
+                    val until = System.currentTimeMillis() + (mins * 60_000L)
+                    timeBoxedUnlockUntilMillis[pkg] = until
+                    val app = application as AnchorApplication
+                    serviceScope.launch {
+                        app.preferences.setTimeBoxUnlock(pkg, until)
+                    }
                 },
                 onGoBack = {
                     performGlobalAction(GLOBAL_ACTION_HOME)
@@ -220,6 +238,9 @@ class AnchorAccessibilityService : AccessibilityService() {
                     val unlockUntil = timeBoxedUnlockUntilMillis[activePkg]
                     if (unlockUntil != null && System.currentTimeMillis() >= unlockUntil) {
                         timeBoxedUnlockUntilMillis.remove(activePkg)
+                        serviceScope.launch {
+                            app.preferences.clearTimeBoxUnlock(activePkg)
+                        }
                         handleBePresentRule(activePkg, settings)
                     }
                 }

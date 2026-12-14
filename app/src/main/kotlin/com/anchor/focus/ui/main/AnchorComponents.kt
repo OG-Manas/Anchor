@@ -302,7 +302,7 @@ internal fun GuardStatusPill(
 internal fun AppUsageInsightRow(
     app: AppUsageSummary,
     maxMinutes: Int,
-    promptEnabled: Boolean
+    ruleMode: AppRuleMode
 ) {
     val ratio = if (maxMinutes <= 0) 0f else (app.foregroundMinutes.toFloat() / maxMinutes.toFloat()).coerceIn(0.06f, 1f)
     val barColor = if (app.foregroundMinutes >= 60) {
@@ -333,15 +333,17 @@ internal fun AppUsageInsightRow(
                     fontWeight = FontWeight.Medium,
                     color = MaterialTheme.colorScheme.onSurface
                 )
-                if (promptEnabled) {
+                if (ruleMode != AppRuleMode.OFF) {
+                    val isBlocked = ruleMode == AppRuleMode.BLOCKED
+                    val tagColor = if (isBlocked) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary
                     Surface(
-                        color = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f),
+                        color = tagColor.copy(alpha = 0.14f),
                         shape = MaterialTheme.shapes.extraSmall
                     ) {
                         Text(
-                            text = "Prompted",
+                            text = if (isBlocked) "Blocked" else "Prompted",
                             style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.primary,
+                            color = tagColor,
                             modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                         )
                     }
@@ -374,33 +376,42 @@ internal fun AppUsageInsightRow(
 @Composable
 internal fun AppUsageRow(
     app: AppUsageSummary,
-    promptEnabled: Boolean,
-    onTogglePrompt: (Boolean) -> Unit
+    ruleMode: AppRuleMode,
+    onCycleMode: () -> Unit
 ) {
+    val targetBg = when (ruleMode) {
+        AppRuleMode.OFF -> MaterialTheme.colorScheme.surfaceVariant
+        AppRuleMode.TIME_BOX -> MaterialTheme.colorScheme.primary.copy(alpha = 0.16f)
+        AppRuleMode.BLOCKED -> MaterialTheme.colorScheme.error.copy(alpha = 0.16f)
+    }
     val pillBg by animateColorAsState(
-        targetValue = if (promptEnabled) {
-            MaterialTheme.colorScheme.primary.copy(alpha = 0.16f)
-        } else {
-            MaterialTheme.colorScheme.surfaceVariant
-        },
+        targetValue = targetBg,
         animationSpec = tween(durationMillis = 200),
-        label = "appPromptBg"
+        label = "appRuleBg"
     )
-    val pillText = if (promptEnabled) {
-        MaterialTheme.colorScheme.primary
-    } else {
-        MaterialTheme.colorScheme.onSurfaceVariant
+    val pillText = when (ruleMode) {
+        AppRuleMode.OFF -> MaterialTheme.colorScheme.onSurfaceVariant
+        AppRuleMode.TIME_BOX -> MaterialTheme.colorScheme.primary
+        AppRuleMode.BLOCKED -> MaterialTheme.colorScheme.error
+    }
+    val pillLabel = when (ruleMode) {
+        AppRuleMode.OFF -> "Off"
+        AppRuleMode.TIME_BOX -> "Prompted"
+        AppRuleMode.BLOCKED -> "Blocked"
     }
 
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .heightIn(min = 56.dp)
-            .toggleable(
-                value = promptEnabled,
-                role = Role.Switch,
-                onValueChange = onTogglePrompt
+            .clickable(
+                role = Role.Button,
+                onClickLabel = "Change ${app.appName} protection mode",
+                onClick = onCycleMode
             )
+            .semantics(mergeDescendants = true) {
+                stateDescription = pillLabel
+            }
             .padding(horizontal = 18.dp, vertical = 10.dp),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
@@ -432,15 +443,15 @@ internal fun AppUsageRow(
             shape = MaterialTheme.shapes.small,
             border = BorderStroke(
                 1.dp,
-                if (promptEnabled) {
-                    MaterialTheme.colorScheme.primary.copy(alpha = 0.5f)
-                } else {
-                    MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
+                when (ruleMode) {
+                    AppRuleMode.OFF -> MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
+                    AppRuleMode.TIME_BOX -> MaterialTheme.colorScheme.primary.copy(alpha = 0.5f)
+                    AppRuleMode.BLOCKED -> MaterialTheme.colorScheme.error.copy(alpha = 0.5f)
                 }
             )
         ) {
             Text(
-                text = if (promptEnabled) "Prompted" else "Off",
+                text = pillLabel,
                 style = MaterialTheme.typography.labelLarge,
                 color = pillText,
                 modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)

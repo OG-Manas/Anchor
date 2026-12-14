@@ -12,7 +12,7 @@ import androidx.room.RoomDatabase
         UsageLogEntity::class
     ],
     version = 1,
-    exportSchema = false
+    exportSchema = true
 )
 abstract class AnchorDatabase : RoomDatabase() {
     abstract fun anchorDao(): AnchorDao

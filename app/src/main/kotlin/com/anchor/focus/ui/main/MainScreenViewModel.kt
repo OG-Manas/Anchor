@@ -7,6 +7,7 @@ import androidx.lifecycle.viewModelScope
 import com.anchor.focus.AnchorApplication
 import com.anchor.focus.core.permissions.PermissionHealthChecker
 import com.anchor.focus.core.permissions.PermissionHealthState
+import com.anchor.focus.core.security.PinThrottlePolicy
 import com.anchor.focus.core.security.SafetyGuard
 import com.anchor.focus.data.local.AppRuleEntity
 import com.anchor.focus.data.preferences.AnchorSettings
@@ -22,14 +23,22 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
+enum class AppRuleMode {
+    OFF,
+    TIME_BOX,
+    BLOCKED
+}
+
 @Immutable
 sealed interface ProtectedAction {
     data object DisableStrictMode : ProtectedAction
     data object DisableMasterProtection : ProtectedAction
     data object DisableBePresent : ProtectedAction
     data object DisableNoScroll : ProtectedAction
+    data object DisableWholeTikTok : ProtectedAction
     data object UpdatePin : ProtectedAction
     data class ChangeShortFormLimit(val minutes: Int) : ProtectedAction
+    data class RelaxAppRule(val app: AppUsageSummary, val targetMode: AppRuleMode) : ProtectedAction
 }
 
 @Immutable
@@ -148,6 +157,14 @@ class MainScreenViewModel(application: Application) : AndroidViewModel(applicati
         viewModelScope.launch { preferences.setNoScrollEnabled(enabled) }
     }
 
+    fun toggleBlockWholeTikTok(enabled: Boolean) {
+        if (!enabled && uiState.value.settings.strictModeEnabled) {
+            requestPinFor(ProtectedAction.DisableWholeTikTok)
+            return
+        }
+        viewModelScope.launch { preferences.setBlockWholeTikTokEnabled(enabled) }
+    }
+
     fun setShortFormDailyLimit(minutes: Int) {
         val current = uiState.value.settings
         if (current.strictModeEnabled && minutes > current.shortFormDailyLimitMinutes) {
@@ -162,16 +179,54 @@ class MainScreenViewModel(application: Application) : AndroidViewModel(applicati
     }
 
     fun toggleTimeBoxedPromptForApp(appSummary: AppUsageSummary, enabled: Boolean) {
+        setAppRuleMode(appSummary, if (enabled) AppRuleMode.TIME_BOX else AppRuleMode.OFF)
+    }
+
+    fun cycleAppRuleMode(appSummary: AppUsageSummary) {
+        val existing = uiState.value.appRulesByPackage[appSummary.packageName]
+        val currentMode = when {
+            existing?.isBlocked == true -> AppRuleMode.BLOCKED
+            (existing?.breathingDelaySeconds ?: 0) > 0 -> AppRuleMode.TIME_BOX
+            else -> AppRuleMode.OFF
+        }
+        val nextMode = when (currentMode) {
+            AppRuleMode.OFF -> AppRuleMode.TIME_BOX
+            AppRuleMode.TIME_BOX -> AppRuleMode.BLOCKED
+            AppRuleMode.BLOCKED -> AppRuleMode.OFF
+        }
+        setAppRuleMode(appSummary, nextMode)
+    }
+
+    fun setAppRuleMode(appSummary: AppUsageSummary, targetMode: AppRuleMode) {
+        val existing = uiState.value.appRulesByPackage[appSummary.packageName]
+        val currentMode = when {
+            existing?.isBlocked == true -> AppRuleMode.BLOCKED
+            (existing?.breathingDelaySeconds ?: 0) > 0 -> AppRuleMode.TIME_BOX
+            else -> AppRuleMode.OFF
+        }
+        val isRelaxing = targetMode.ordinal < currentMode.ordinal
+        if (isRelaxing && uiState.value.settings.strictModeEnabled) {
+            requestPinFor(ProtectedAction.RelaxAppRule(appSummary, targetMode))
+            return
+        }
+        applyAppRuleMode(appSummary, targetMode)
+    }
+
+    private fun applyAppRuleMode(appSummary: AppUsageSummary, targetMode: AppRuleMode) {
         viewModelScope.launch(Dispatchers.IO) {
             val existing = dao.getRule(appSummary.packageName)
             val updated = (existing ?: AppRuleEntity(
                 packageName = appSummary.packageName,
                 appName = appSummary.appName
             )).copy(
-                breathingDelaySeconds = if (enabled) 5 else 0,
+                isBlocked = targetMode == AppRuleMode.BLOCKED,
+                breathingDelaySeconds = if (targetMode == AppRuleMode.TIME_BOX) 5 else 0,
                 updatedAtMillis = System.currentTimeMillis()
             )
             dao.upsertRule(updated)
+            if (targetMode != AppRuleMode.TIME_BOX) {
+                preferences.clearTimeBoxUnlock(appSummary.packageName)
+            }
         }
     }
 
@@ -204,9 +259,14 @@ class MainScreenViewModel(application: Application) : AndroidViewModel(applicati
     fun confirmProtectedActionWithPin(pin: String) {
         val action = _pendingAction.value ?: return
         viewModelScope.launch {
-            val valid = preferences.verifyPin(pin)
+            val (valid, throttle) = preferences.verifyPinWithThrottle(pin)
             if (!valid) {
-                _pinVerifyError.value = "Incorrect PIN. Try again."
+                _pinVerifyError.value = if (throttle.isLocked) {
+                    "Too many wrong attempts. Try again in ${throttle.remainingSeconds}s."
+                } else {
+                    val remainingTries = (PinThrottlePolicy.FREE_ATTEMPTS - throttle.failedAttempts).coerceAtLeast(1)
+                    "Incorrect PIN ($remainingTries ${if (remainingTries == 1) "try" else "tries"} left before cooldown)."
+                }
                 return@launch
             }
             _pendingAction.value = null
@@ -217,8 +277,10 @@ class MainScreenViewModel(application: Application) : AndroidViewModel(applicati
                 ProtectedAction.DisableMasterProtection -> applyMasterProtection(false)
                 ProtectedAction.DisableBePresent -> preferences.setBePresentEnabled(false)
                 ProtectedAction.DisableNoScroll -> preferences.setNoScrollEnabled(false)
+                ProtectedAction.DisableWholeTikTok -> preferences.setBlockWholeTikTokEnabled(false)
                 ProtectedAction.UpdatePin -> _showPinSetup.value = true
                 is ProtectedAction.ChangeShortFormLimit -> preferences.setShortFormDailyLimitMinutes(action.minutes)
+                is ProtectedAction.RelaxAppRule -> applyAppRuleMode(action.app, action.targetMode)
             }
         }
     }

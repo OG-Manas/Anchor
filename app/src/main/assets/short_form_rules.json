@@ -65,11 +65,19 @@
   ],
   "settingsGuard": {
     "packageName": "com.android.settings",
+    "packages": [
+      "com.android.settings",
+      "com.oplus.settings",
+      "com.coloros.settings",
+      "com.miui.securitycenter",
+      "com.samsung.android.settings"
+    ],
     "protectedKeywords": [
       "Anchor",
       "Accessibility",
       "App info",
-      "Force stop"
+      "Force stop",
+      "Uninstall"
     ]
   }
 }

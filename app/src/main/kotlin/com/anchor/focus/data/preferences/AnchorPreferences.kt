@@ -10,9 +10,11 @@ import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.anchor.focus.core.security.PinSecurityManager
+import com.anchor.focus.core.security.PinThrottlePolicy
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import org.json.JSONObject
 import java.time.LocalDate
 
 private val Context.anchorDataStore: DataStore<Preferences> by preferencesDataStore(name = "anchor_secure_prefs")
@@ -20,14 +22,18 @@ private val Context.anchorDataStore: DataStore<Preferences> by preferencesDataSt
 data class AnchorSettings(
     val masterProtectionEnabled: Boolean = true,
     val noScrollEnabled: Boolean = true,
+    val blockWholeTikTokEnabled: Boolean = true,
     val bePresentEnabled: Boolean = true,
     val strictModeEnabled: Boolean = false,
     val hasPinConfigured: Boolean = false,
+    val failedPinAttempts: Int = 0,
+    val pinLockedUntilMillis: Long = 0L,
     val darkTheme: Boolean = true,
     val shortFormDailyLimitMinutes: Int = 5, // Option C: 0 = Instant block, >0 = Daily budget then block
     val shortFormUsedSecondsToday: Int = 0,
     val nodeInspectorEnabled: Boolean = false,
-    val emergencyPauseUntilMillis: Long = 0L
+    val emergencyPauseUntilMillis: Long = 0L,
+    val timeBoxUnlocks: Map<String, Long> = emptyMap()
 ) {
     val shortFormRemainingSeconds: Int
         get() = ((shortFormDailyLimitMinutes * 60) - shortFormUsedSecondsToday).coerceAtLeast(0)
@@ -41,16 +47,20 @@ class AnchorPreferences(private val context: Context) {
     private object Keys {
         val MASTER_PROTECTION = booleanPreferencesKey("master_protection_enabled")
         val NOSCROLL_ENABLED = booleanPreferencesKey("noscroll_enabled")
+        val BLOCK_WHOLE_TIKTOK = booleanPreferencesKey("block_whole_tiktok_enabled")
         val BEPRESENT_ENABLED = booleanPreferencesKey("bepresent_enabled")
         val STRICT_MODE = booleanPreferencesKey("strict_mode_enabled")
         val PIN_HASH = stringPreferencesKey("strict_pin_hash")
         val PIN_SALT = stringPreferencesKey("strict_pin_salt")
+        val FAILED_PIN_ATTEMPTS = intPreferencesKey("failed_pin_attempts")
+        val PIN_LOCKED_UNTIL = longPreferencesKey("pin_locked_until_millis")
         val DARK_THEME = booleanPreferencesKey("dark_theme")
         val SHORT_FORM_LIMIT_MINUTES = intPreferencesKey("short_form_daily_limit_minutes")
         val SHORT_FORM_USED_SECONDS = intPreferencesKey("short_form_used_seconds_today")
         val SHORT_FORM_DATE_KEY = stringPreferencesKey("short_form_usage_date_key")
         val NODE_INSPECTOR_ENABLED = booleanPreferencesKey("node_inspector_enabled")
         val EMERGENCY_PAUSE_UNTIL = longPreferencesKey("emergency_pause_until")
+        val TIME_BOX_UNLOCKS_JSON = stringPreferencesKey("time_box_unlocks_json")
     }
 
     val settingsFlow: Flow<AnchorSettings> = context.anchorDataStore.data.map { prefs ->
@@ -61,14 +71,18 @@ class AnchorPreferences(private val context: Context) {
         AnchorSettings(
             masterProtectionEnabled = prefs[Keys.MASTER_PROTECTION] ?: true,
             noScrollEnabled = prefs[Keys.NOSCROLL_ENABLED] ?: true,
+            blockWholeTikTokEnabled = prefs[Keys.BLOCK_WHOLE_TIKTOK] ?: true,
             bePresentEnabled = prefs[Keys.BEPRESENT_ENABLED] ?: true,
             strictModeEnabled = prefs[Keys.STRICT_MODE] ?: false,
             hasPinConfigured = !prefs[Keys.PIN_HASH].isNullOrBlank(),
+            failedPinAttempts = prefs[Keys.FAILED_PIN_ATTEMPTS] ?: 0,
+            pinLockedUntilMillis = prefs[Keys.PIN_LOCKED_UNTIL] ?: 0L,
             darkTheme = prefs[Keys.DARK_THEME] ?: true,
             shortFormDailyLimitMinutes = prefs[Keys.SHORT_FORM_LIMIT_MINUTES] ?: 5,
             shortFormUsedSecondsToday = usedSeconds,
             nodeInspectorEnabled = prefs[Keys.NODE_INSPECTOR_ENABLED] ?: false,
-            emergencyPauseUntilMillis = prefs[Keys.EMERGENCY_PAUSE_UNTIL] ?: 0L
+            emergencyPauseUntilMillis = prefs[Keys.EMERGENCY_PAUSE_UNTIL] ?: 0L,
+            timeBoxUnlocks = parseUnlocksMap(prefs[Keys.TIME_BOX_UNLOCKS_JSON])
         )
     }
 
@@ -78,6 +92,10 @@ class AnchorPreferences(private val context: Context) {
 
     suspend fun setNoScrollEnabled(enabled: Boolean) {
         context.anchorDataStore.edit { it[Keys.NOSCROLL_ENABLED] = enabled }
+    }
+
+    suspend fun setBlockWholeTikTokEnabled(enabled: Boolean) {
+        context.anchorDataStore.edit { it[Keys.BLOCK_WHOLE_TIKTOK] = enabled }
     }
 
     suspend fun setBePresentEnabled(enabled: Boolean) {
@@ -122,12 +140,65 @@ class AnchorPreferences(private val context: Context) {
         context.anchorDataStore.edit { it[Keys.DARK_THEME] = enabled }
     }
 
+    suspend fun setTimeBoxUnlock(packageName: String, unlockUntilMillis: Long) {
+        val now = System.currentTimeMillis()
+        context.anchorDataStore.edit { prefs ->
+            val map = parseUnlocksMap(prefs[Keys.TIME_BOX_UNLOCKS_JSON]).toMutableMap()
+            map.entries.removeIf { it.value <= now }
+            map[packageName] = unlockUntilMillis
+            prefs[Keys.TIME_BOX_UNLOCKS_JSON] = encodeUnlocksMap(map)
+        }
+    }
+
+    suspend fun clearTimeBoxUnlock(packageName: String) {
+        val now = System.currentTimeMillis()
+        context.anchorDataStore.edit { prefs ->
+            val map = parseUnlocksMap(prefs[Keys.TIME_BOX_UNLOCKS_JSON]).toMutableMap()
+            map.remove(packageName)
+            map.entries.removeIf { it.value <= now }
+            prefs[Keys.TIME_BOX_UNLOCKS_JSON] = encodeUnlocksMap(map)
+        }
+    }
+
     suspend fun configurePin(pin: String) {
         val hashed = PinSecurityManager.hashPin(pin)
         context.anchorDataStore.edit { prefs ->
             prefs[Keys.PIN_HASH] = hashed.hashBase64
             prefs[Keys.PIN_SALT] = hashed.saltBase64
+            prefs[Keys.FAILED_PIN_ATTEMPTS] = 0
+            prefs[Keys.PIN_LOCKED_UNTIL] = 0L
         }
+    }
+
+    suspend fun verifyPinWithThrottle(
+        pin: String,
+        nowMillis: Long = System.currentTimeMillis()
+    ): Pair<Boolean, PinThrottlePolicy.ThrottleState> {
+        val prefs = context.anchorDataStore.data.first()
+        val currentAttempts = prefs[Keys.FAILED_PIN_ATTEMPTS] ?: 0
+        val lockedUntil = prefs[Keys.PIN_LOCKED_UNTIL] ?: 0L
+        val currentState = PinThrottlePolicy.evaluate(currentAttempts, lockedUntil, nowMillis)
+        if (currentState.isLocked) {
+            return false to currentState
+        }
+
+        val hash = prefs[Keys.PIN_HASH].orEmpty()
+        val salt = prefs[Keys.PIN_SALT].orEmpty()
+        val valid = PinSecurityManager.verifyPin(pin, hash, salt)
+
+        lateinit var nextState: PinThrottlePolicy.ThrottleState
+        context.anchorDataStore.edit { mutable ->
+            if (valid) {
+                mutable[Keys.FAILED_PIN_ATTEMPTS] = 0
+                mutable[Keys.PIN_LOCKED_UNTIL] = 0L
+                nextState = PinThrottlePolicy.ThrottleState(false, 0L, 0, 0L)
+            } else {
+                nextState = PinThrottlePolicy.recordFailure(currentAttempts, nowMillis)
+                mutable[Keys.FAILED_PIN_ATTEMPTS] = nextState.failedAttempts
+                mutable[Keys.PIN_LOCKED_UNTIL] = nextState.lockedUntilMillis
+            }
+        }
+        return valid to nextState
     }
 
     suspend fun verifyPin(pin: String): Boolean {
@@ -140,5 +211,30 @@ class AnchorPreferences(private val context: Context) {
     suspend fun triggerEmergencyPause(durationMillis: Long) {
         val until = System.currentTimeMillis() + durationMillis
         context.anchorDataStore.edit { it[Keys.EMERGENCY_PAUSE_UNTIL] = until }
+    }
+
+    private fun parseUnlocksMap(rawJson: String?): Map<String, Long> {
+        if (rawJson.isNullOrBlank()) return emptyMap()
+        return try {
+            val obj = JSONObject(rawJson)
+            val result = LinkedHashMap<String, Long>(obj.length())
+            val keys = obj.keys()
+            while (keys.hasNext()) {
+                val pkg = keys.next()
+                val expiry = obj.optLong(pkg, 0L)
+                if (expiry > 0L) result[pkg] = expiry
+            }
+            result
+        } catch (_: Exception) {
+            emptyMap()
+        }
+    }
+
+    private fun encodeUnlocksMap(map: Map<String, Long>): String {
+        val obj = JSONObject()
+        for ((pkg, expiry) in map) {
+            obj.put(pkg, expiry)
+        }
+        return obj.toString()
     }
 }
