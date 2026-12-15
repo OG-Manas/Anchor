@@ -57,6 +57,7 @@ data class AnchorSettings(
     val darkTheme: Boolean = false,
     val themeMode: ThemeMode = ThemeMode.SYSTEM,
     val hasCompletedRealityCheck: Boolean = false,
+    val hasCompletedFullOnboarding: Boolean = false,
     val dailyReclaimGoalMinutes: Int = 30,
     val dailyScreenTimeGoalMinutes: Int = 120,
     val comparisonUnit: ReclaimCalculator.ComparisonUnit = ReclaimCalculator.ComparisonUnit.READING,
@@ -101,6 +102,7 @@ class AnchorPreferences(private val context: Context) {
         val DARK_THEME = booleanPreferencesKey("dark_theme")
         val THEME_MODE = stringPreferencesKey("theme_mode")
         val HAS_COMPLETED_REALITY_CHECK = booleanPreferencesKey("has_completed_reality_check")
+        val HAS_COMPLETED_FULL_ONBOARDING = booleanPreferencesKey("has_completed_full_onboarding")
         val DAILY_RECLAIM_GOAL_MINUTES = intPreferencesKey("daily_reclaim_goal_minutes")
         val DAILY_SCREEN_TIME_GOAL_MINUTES = intPreferencesKey("daily_screen_time_goal_minutes")
         val COMPARISON_UNIT = stringPreferencesKey("reclaim_comparison_unit")
@@ -150,6 +152,8 @@ class AnchorPreferences(private val context: Context) {
             darkTheme = resolvedThemeMode == ThemeMode.DARK,
             themeMode = resolvedThemeMode,
             hasCompletedRealityCheck = prefs[Keys.HAS_COMPLETED_REALITY_CHECK] ?: false,
+            hasCompletedFullOnboarding = prefs[Keys.HAS_COMPLETED_FULL_ONBOARDING]
+                ?: (prefs[Keys.HAS_COMPLETED_REALITY_CHECK] ?: false),
             dailyReclaimGoalMinutes = prefs[Keys.DAILY_RECLAIM_GOAL_MINUTES] ?: 30,
             dailyScreenTimeGoalMinutes = prefs[Keys.DAILY_SCREEN_TIME_GOAL_MINUTES] ?: 120,
             comparisonUnit = resolvedUnit,
@@ -246,7 +250,10 @@ class AnchorPreferences(private val context: Context) {
     }
 
     suspend fun setHasCompletedRealityCheck(completed: Boolean) {
-        context.anchorDataStore.edit { it[Keys.HAS_COMPLETED_REALITY_CHECK] = completed }
+        context.anchorDataStore.edit {
+            it[Keys.HAS_COMPLETED_REALITY_CHECK] = completed
+            it[Keys.HAS_COMPLETED_FULL_ONBOARDING] = completed
+        }
     }
 
     suspend fun setDailyReclaimGoalMinutes(minutes: Int) {

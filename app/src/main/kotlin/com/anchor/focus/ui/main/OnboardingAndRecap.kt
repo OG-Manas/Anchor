@@ -12,6 +12,8 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -26,12 +28,17 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import com.anchor.focus.R
+import com.anchor.focus.core.permissions.PermissionHealthState
 import com.anchor.focus.data.reclaim.ReclaimCalculator
+import com.anchor.focus.ui.design.AnchorCard
 import kotlinx.coroutines.launch
 
 @Composable
@@ -40,18 +47,25 @@ internal fun RealityCheckFlow(
     initialUnit: ReclaimCalculator.ComparisonUnit,
     initialShortFormMinutes: Int,
     canDismiss: Boolean,
+    permissions: PermissionHealthState = PermissionHealthState(),
+    onGrantUsage: () -> Unit = {},
+    onGrantAccessibility: () -> Unit = {},
+    onGrantBattery: () -> Unit = {},
+    onGrantNotifications: () -> Unit = {},
     onDismiss: () -> Unit,
     onComplete: (Int, ReclaimCalculator.ComparisonUnit, Int) -> Unit
 ) {
-    var step by remember { mutableStateOf(0) }
-    var goalMinutes by remember { mutableStateOf(initialGoalMinutes) }
-    var unit by remember { mutableStateOf(initialUnit) }
-    var shortFormMinutes by remember { mutableStateOf(initialShortFormMinutes) }
+    var step by rememberSaveable { mutableStateOf(0) }
+    var goalMinutes by rememberSaveable { mutableStateOf(initialGoalMinutes) }
+    var unit by rememberSaveable { mutableStateOf(initialUnit) }
+    var shortFormMinutes by rememberSaveable { mutableStateOf(initialShortFormMinutes) }
+    var selectedFocusArea by rememberSaveable { mutableStateOf("Balanced screen time") }
+    val totalSteps = 6
 
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .padding(horizontal = 24.dp, vertical = 28.dp),
+            .padding(horizontal = 24.dp, vertical = 24.dp),
         verticalArrangement = Arrangement.SpaceBetween
     ) {
         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -61,53 +75,91 @@ internal fun RealityCheckFlow(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = "REALITY CHECK \u2022 ${step + 1}/4",
+                    text = "ANCHOR SETUP \u2022 ${step + 1}/$totalSteps",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.primary
                 )
-                if (canDismiss) {
-                    TextButton(onClick = onDismiss) {
-                        Text("Close")
+                TextButton(
+                    onClick = {
+                        if (canDismiss) {
+                            onDismiss()
+                        } else {
+                            onComplete(goalMinutes, unit, shortFormMinutes)
+                        }
                     }
+                ) {
+                    Text(if (canDismiss) "Close" else "Skip")
                 }
             }
 
             LinearProgressIndicator(
-                progress = { (step + 1) / 4f },
+                progress = { (step + 1) / totalSteps.toFloat() },
                 modifier = Modifier.fillMaxWidth()
             )
         }
 
-        Column(verticalArrangement = Arrangement.spacedBy(18.dp)) {
+        Column(
+            modifier = Modifier
+                .weight(1f)
+                .verticalScroll(rememberScrollState())
+                .padding(vertical = 18.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp)
+        ) {
             when (step) {
                 0 -> {
                     Text(
-                        text = "Your time belongs to you.",
+                        text = stringResource(R.string.onboarding_welcome_title),
                         style = MaterialTheme.typography.headlineMedium,
                         color = MaterialTheme.colorScheme.onBackground
                     )
                     Text(
-                        text = "Anchor simply helps you notice where it goes—100% on your device, with zero accounts or cloud tracking.",
+                        text = stringResource(R.string.onboarding_welcome_body),
                         style = MaterialTheme.typography.bodyLarge,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
+                    AnchorCard {
+                        Column(
+                            modifier = Modifier.padding(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Text(
+                                text = "What Anchor is & is not",
+                                style = MaterialTheme.typography.titleSmall,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Text(
+                                text = "\u2022 Offline-only: zero internet permission, zero accounts.\n\u2022 Honest metrics: estimates are labeled as estimates.\n\u2022 Casual deterrent: helps you pause, not an OS-level lock.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
                 }
 
                 1 -> {
                     Text(
-                        text = "What would you rather make room for?",
+                        text = stringResource(R.string.onboarding_situation_title),
                         style = MaterialTheme.typography.headlineMedium,
                         color = MaterialTheme.colorScheme.onBackground
                     )
                     Text(
-                        text = "Anchor compares estimated reclaimed time against your chosen activity.",
+                        text = stringResource(R.string.onboarding_situation_body),
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
-                    ReclaimCalculator.ComparisonUnit.entries.forEach { option ->
-                        val selected = unit == option
+                    val situations = listOf(
+                        Triple("Study & deep focus", 45, 5),
+                        Triple("Scroll reduction", 30, 5),
+                        Triple("Balanced screen time", 30, 10)
+                    )
+                    situations.forEach { (label, suggestedGoal, suggestedShort) ->
+                        val selected = selectedFocusArea == label
                         Surface(
-                            onClick = { unit = option },
+                            onClick = {
+                                selectedFocusArea = label
+                                goalMinutes = suggestedGoal
+                                shortFormMinutes = suggestedShort
+                            },
                             shape = MaterialTheme.shapes.medium,
                             color = if (selected) {
                                 MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)
@@ -122,13 +174,13 @@ internal fun RealityCheckFlow(
                         ) {
                             Column(modifier = Modifier.padding(16.dp)) {
                                 Text(
-                                    text = option.label,
+                                    text = label,
                                     style = MaterialTheme.typography.titleMedium,
                                     color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
                                 )
                                 Text(
-                                    text = "~${option.minutesPerUnit} min per ${option.singular}",
-                                    style = MaterialTheme.typography.bodyMedium,
+                                    text = "Suggested: ${suggestedGoal}m time-saved goal \u2022 ${suggestedShort}m short-video budget",
+                                    style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             }
@@ -138,14 +190,69 @@ internal fun RealityCheckFlow(
 
                 2 -> {
                     Text(
-                        text = "Choose a daily Reclaim goal",
+                        text = stringResource(R.string.onboarding_reality_title),
                         style = MaterialTheme.typography.headlineMedium,
                         color = MaterialTheme.colorScheme.onBackground
                     )
                     Text(
-                        text = "How much intentional time would feel meaningful to return to your day?",
+                        text = stringResource(R.string.onboarding_reality_body),
+                        style = MaterialTheme.typography.bodyLarge,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    AnchorCard {
+                        Column(
+                            modifier = Modifier.padding(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text(
+                                text = "\u2022 Screen time: total app foreground time from Android.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Text(
+                                text = "\u2022 Distracting app time: apps you marked as distracting.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Text(
+                                text = "\u2022 Study time: self-started Focus timer & stopwatch sessions.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                        }
+                    }
+                }
+
+                3 -> {
+                    Text(
+                        text = stringResource(R.string.onboarding_permissions_title),
+                        style = MaterialTheme.typography.headlineMedium,
+                        color = MaterialTheme.colorScheme.onBackground
+                    )
+                    Text(
+                        text = stringResource(R.string.onboarding_permissions_body),
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    PermissionStep(
+                        permissions = permissions,
+                        onGrantUsage = onGrantUsage,
+                        onGrantAccessibility = onGrantAccessibility,
+                        onGrantBattery = onGrantBattery,
+                        onGrantNotifications = onGrantNotifications
+                    )
+                }
+
+                4 -> {
+                    Text(
+                        text = stringResource(R.string.onboarding_goals_title),
+                        style = MaterialTheme.typography.headlineMedium,
+                        color = MaterialTheme.colorScheme.onBackground
+                    )
+                    Text(
+                        text = "Time-saved daily goal",
+                        style = MaterialTheme.typography.titleSmall,
+                        color = MaterialTheme.colorScheme.onSurface
                     )
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -162,18 +269,11 @@ internal fun RealityCheckFlow(
                             )
                         }
                     }
-                }
 
-                3 -> {
                     Text(
-                        text = "Set your Shorts & Reels boundary",
-                        style = MaterialTheme.typography.headlineMedium,
-                        color = MaterialTheme.colorScheme.onBackground
-                    )
-                    Text(
-                        text = "Choose how much short-form video time per day before NoScroll steps in.",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        text = "Short-video daily budget",
+                        style = MaterialTheme.typography.titleSmall,
+                        color = MaterialTheme.colorScheme.onSurface
                     )
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -183,11 +283,63 @@ internal fun RealityCheckFlow(
                             FilterChip(
                                 selected = shortFormMinutes == mins,
                                 onClick = { shortFormMinutes = mins },
-                                label = { Text(if (mins == 0) "0m" else "${mins}m") },
+                                label = { Text("${mins}m") },
                                 modifier = Modifier
                                     .weight(1f)
                                     .heightIn(min = 48.dp)
                             )
+                        }
+                    }
+
+                    Text(
+                        text = "Compare time saved with",
+                        style = MaterialTheme.typography.titleSmall,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        ReclaimCalculator.ComparisonUnit.entries.forEach { option ->
+                            FilterChip(
+                                selected = unit == option,
+                                onClick = { unit = option },
+                                label = { Text(option.label) },
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                    }
+                }
+
+                5 -> {
+                    Text(
+                        text = stringResource(R.string.onboarding_tour_title),
+                        style = MaterialTheme.typography.headlineMedium,
+                        color = MaterialTheme.colorScheme.onBackground
+                    )
+                    val tour = listOf(
+                        "Home" to "Your daily time balance, time saved, upcoming activity, and Scroll Blocking status.",
+                        "Focus" to "Countdown, Pomodoro, and Stopwatch sessions with subject & reflection tracking.",
+                        "Plan" to "Recurring study, break, and bedtime blocks with a 7-day calendar.",
+                        "Me" to "XP, streaks, challenges, achievements, and the Settings gear in the upper-right."
+                    )
+                    tour.forEach { (tabName, desc) ->
+                        AnchorCard {
+                            Column(
+                                modifier = Modifier.padding(14.dp),
+                                verticalArrangement = Arrangement.spacedBy(2.dp)
+                            ) {
+                                Text(
+                                    text = tabName,
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                                Text(
+                                    text = desc,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
                         }
                     }
                 }
@@ -210,7 +362,7 @@ internal fun RealityCheckFlow(
             }
             Button(
                 onClick = {
-                    if (step < 3) {
+                    if (step < totalSteps - 1) {
                         step++
                     } else {
                         onComplete(goalMinutes, unit, shortFormMinutes)
@@ -225,7 +377,7 @@ internal fun RealityCheckFlow(
                     .weight(1f)
                     .heightIn(min = 50.dp)
             ) {
-                Text(if (step < 3) "Continue" else "Start Anchor")
+                Text(if (step < totalSteps - 1) "Continue" else "Start Anchor")
             }
         }
     }

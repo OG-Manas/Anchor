@@ -109,6 +109,15 @@ fun MainScreen(
                         initialUnit = uiState.settings.comparisonUnit,
                         initialShortFormMinutes = uiState.settings.shortFormDailyLimitMinutes,
                         canDismiss = uiState.settings.hasCompletedRealityCheck,
+                        permissions = uiState.permissions,
+                        onGrantUsage = { context.startActivity(PermissionHealthChecker.usageAccessIntent(context)) },
+                        onGrantAccessibility = { context.startActivity(PermissionHealthChecker.accessibilitySettingsIntent()) },
+                        onGrantBattery = { context.startActivity(PermissionHealthChecker.batteryOptimizationIntent(context)) },
+                        onGrantNotifications = {
+                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                                notificationLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                            }
+                        },
                         onDismiss = viewModel::dismissRealityCheckReplay,
                         onComplete = viewModel::completeRealityCheck
                     )

@@ -1,4 +1,15 @@
 <resources>
     <string name="app_name">Anchor</string>
     <string name="accessibility_service_description">Anchor uses Accessibility only locally on your device to detect distracting apps and short-form video feeds (like Shorts or Reels) so it can pause or block them according to your rules. No data ever leaves your phone.</string>
+
+    <string name="onboarding_welcome_title">Your time belongs to you.</string>
+    <string name="onboarding_welcome_body">Anchor is an offline-first digital wellbeing and productivity companion. There are no accounts, no servers, and no cloud tracking. Its protections are designed to help you pause and focus — not as an unbypassable OS lock.</string>
+    <string name="onboarding_situation_title">What brings you to Anchor?</string>
+    <string name="onboarding_situation_body">Optional — choose what matters most right now so we can suggest sensible starting defaults.</string>
+    <string name="onboarding_reality_title">Not all screen time is the same.</string>
+    <string name="onboarding_reality_body">Anchor separates actual Screen time, Distracting app time, Study time, and Unclassified time. Long phone use isn\'t automatically wasted — Anchor simply helps you notice where it goes.</string>
+    <string name="onboarding_permissions_title">Permissions, explained honestly</string>
+    <string name="onboarding_permissions_body">Every permission stays on-device. You can skip any step and enable them later in Settings.</string>
+    <string name="onboarding_goals_title">Set realistic starting goals</string>
+    <string name="onboarding_tour_title">Four connected spaces</string>
 </resources>
