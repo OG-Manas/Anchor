@@ -12,36 +12,56 @@ class NoScrollStagePolicyTest {
 
         assertEquals(
             NoScrollStagePolicy.Stage.NONE,
-            NoScrollStagePolicy.evaluateStage(10, 120, today, "", 0L, now)
+            NoScrollStagePolicy.evaluateStage(10, 120, today, "", 0L, now, today)
         )
         assertEquals(
             NoScrollStagePolicy.Stage.AWARENESS,
-            NoScrollStagePolicy.evaluateStage(10, 300, today, "", 0L, now)
+            NoScrollStagePolicy.evaluateStage(10, 300, today, "", 0L, now, today)
         )
         // Once Stage 1 shown today, does not repeat before budget ends
         assertEquals(
             NoScrollStagePolicy.Stage.NONE,
-            NoScrollStagePolicy.evaluateStage(10, 360, today, today, 0L, now)
+            NoScrollStagePolicy.evaluateStage(10, 360, today, today, 0L, now, today)
         )
         // Budget reached -> Boundary
         assertEquals(
             NoScrollStagePolicy.Stage.BOUNDARY,
-            NoScrollStagePolicy.evaluateStage(10, 600, today, today, 0L, now)
+            NoScrollStagePolicy.evaluateStage(10, 600, today, today, 0L, now, today)
         )
         // Active temp unlock -> NONE
         assertEquals(
             NoScrollStagePolicy.Stage.NONE,
-            NoScrollStagePolicy.evaluateStage(10, 600, today, today, now + 60_000L, now)
+            NoScrollStagePolicy.evaluateStage(10, 600, today, today, now + 60_000L, now, today)
         )
-        // Temp unlock expired -> Gentle Stop
+        // Temp unlock expired same day -> Gentle Stop
         assertEquals(
             NoScrollStagePolicy.Stage.GENTLE_STOP,
-            NoScrollStagePolicy.evaluateStage(10, 600, today, today, now - 1_000L, now)
+            NoScrollStagePolicy.evaluateStage(10, 600, today, today, now - 1_000L, now, today)
         )
         // 0m budget -> Gentle Stop immediately
         assertEquals(
             NoScrollStagePolicy.Stage.GENTLE_STOP,
-            NoScrollStagePolicy.evaluateStage(0, 0, today, "", 0L, now)
+            NoScrollStagePolicy.evaluateStage(0, 0, today, "", 0L, now, today)
         )
+    }
+
+    @Test
+    fun `previous day temp unlock does not skip Boundary on a new day`() {
+        val yesterday = "2026-12-13"
+        val today = "2026-12-14"
+        val yesterdayUnlockUntil = 1_000_000L
+        val nowToday = 90_000_000L
+
+        // Even though yesterday's tempUnlockUntilMillis > 0, today's exhausted budget must show BOUNDARY first
+        val stage = NoScrollStagePolicy.evaluateStage(
+            dailyLimitMinutes = 10,
+            usedSecondsToday = 600,
+            todayDateKey = today,
+            stage1ShownDateKey = today,
+            tempUnlockUntilMillis = yesterdayUnlockUntil,
+            nowMillis = nowToday,
+            tempUnlockDateKey = yesterday
+        )
+        assertEquals(NoScrollStagePolicy.Stage.BOUNDARY, stage)
     }
 }

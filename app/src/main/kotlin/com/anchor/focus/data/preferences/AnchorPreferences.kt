@@ -28,6 +28,8 @@ data class ActiveFocusState(
     val plannedMinutes: Int,
     val startedAtMillis: Long,
     val endAtMillis: Long,
+    val startedElapsedMillis: Long = 0L,
+    val endElapsedMillis: Long = 0L,
     val isPaused: Boolean = false,
     val pausedRemainingSeconds: Int = 0,
     val restrictedPackages: Set<String> = emptySet()
@@ -51,6 +53,7 @@ data class AnchorSettings(
     val shortFormDailyLimitMinutes: Int = 5,
     val shortFormUsedSecondsToday: Int = 0,
     val noScrollTempUnlockUntilMillis: Long = 0L,
+    val noScrollTempUnlockDateKey: String = "",
     val noScrollStage1DateKey: String = "",
     val nodeInspectorEnabled: Boolean = false,
     val emergencyPauseUntilMillis: Long = 0L,
@@ -90,6 +93,7 @@ class AnchorPreferences(private val context: Context) {
         val SHORT_FORM_USED_SECONDS = intPreferencesKey("short_form_used_seconds_today")
         val SHORT_FORM_DATE_KEY = stringPreferencesKey("short_form_usage_date_key")
         val NOSCROLL_TEMP_UNLOCK_UNTIL = longPreferencesKey("noscroll_temp_unlock_until")
+        val NOSCROLL_TEMP_UNLOCK_DATE = stringPreferencesKey("noscroll_temp_unlock_date_key")
         val NOSCROLL_STAGE1_DATE = stringPreferencesKey("noscroll_stage1_date_key")
         val NODE_INSPECTOR_ENABLED = booleanPreferencesKey("node_inspector_enabled")
         val EMERGENCY_PAUSE_UNTIL = longPreferencesKey("emergency_pause_until")
@@ -110,6 +114,13 @@ class AnchorPreferences(private val context: Context) {
             ReclaimCalculator.ComparisonUnit.entries.firstOrNull { it.name == raw }
         } ?: ReclaimCalculator.ComparisonUnit.READING
 
+        val storedUnlockDate = prefs[Keys.NOSCROLL_TEMP_UNLOCK_DATE].orEmpty()
+        val tempUnlockUntil = if (storedUnlockDate == today) {
+            prefs[Keys.NOSCROLL_TEMP_UNLOCK_UNTIL] ?: 0L
+        } else {
+            0L
+        }
+
         AnchorSettings(
             masterProtectionEnabled = prefs[Keys.MASTER_PROTECTION] ?: true,
             noScrollEnabled = prefs[Keys.NOSCROLL_ENABLED] ?: true,
@@ -127,7 +138,8 @@ class AnchorPreferences(private val context: Context) {
             comparisonUnit = resolvedUnit,
             shortFormDailyLimitMinutes = prefs[Keys.SHORT_FORM_LIMIT_MINUTES] ?: 5,
             shortFormUsedSecondsToday = usedSeconds,
-            noScrollTempUnlockUntilMillis = prefs[Keys.NOSCROLL_TEMP_UNLOCK_UNTIL] ?: 0L,
+            noScrollTempUnlockUntilMillis = tempUnlockUntil,
+            noScrollTempUnlockDateKey = storedUnlockDate,
             noScrollStage1DateKey = prefs[Keys.NOSCROLL_STAGE1_DATE].orEmpty(),
             nodeInspectorEnabled = prefs[Keys.NODE_INSPECTOR_ENABLED] ?: false,
             emergencyPauseUntilMillis = prefs[Keys.EMERGENCY_PAUSE_UNTIL] ?: 0L,
@@ -180,7 +192,11 @@ class AnchorPreferences(private val context: Context) {
     }
 
     suspend fun setNoScrollTempUnlock(untilMillis: Long) {
-        context.anchorDataStore.edit { it[Keys.NOSCROLL_TEMP_UNLOCK_UNTIL] = untilMillis }
+        val today = LocalDate.now().toString()
+        context.anchorDataStore.edit {
+            it[Keys.NOSCROLL_TEMP_UNLOCK_UNTIL] = untilMillis
+            it[Keys.NOSCROLL_TEMP_UNLOCK_DATE] = today
+        }
     }
 
     suspend fun setNodeInspectorEnabled(enabled: Boolean) {
@@ -340,6 +356,8 @@ class AnchorPreferences(private val context: Context) {
                 plannedMinutes = obj.optInt("plannedMinutes", 25),
                 startedAtMillis = obj.optLong("startedAtMillis", 0L),
                 endAtMillis = obj.optLong("endAtMillis", 0L),
+                startedElapsedMillis = obj.optLong("startedElapsedMillis", 0L),
+                endElapsedMillis = obj.optLong("endElapsedMillis", 0L),
                 isPaused = obj.optBoolean("isPaused", false),
                 pausedRemainingSeconds = obj.optInt("pausedRemainingSeconds", 0),
                 restrictedPackages = pkgs
@@ -357,6 +375,8 @@ class AnchorPreferences(private val context: Context) {
             put("plannedMinutes", state.plannedMinutes)
             put("startedAtMillis", state.startedAtMillis)
             put("endAtMillis", state.endAtMillis)
+            put("startedElapsedMillis", state.startedElapsedMillis)
+            put("endElapsedMillis", state.endElapsedMillis)
             put("isPaused", state.isPaused)
             put("pausedRemainingSeconds", state.pausedRemainingSeconds)
             put("restrictedPackages", arr)

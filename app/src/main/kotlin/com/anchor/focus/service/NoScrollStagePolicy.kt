@@ -34,9 +34,11 @@ object NoScrollStagePolicy {
         todayDateKey: String,
         stage1ShownDateKey: String,
         tempUnlockUntilMillis: Long,
-        nowMillis: Long
+        nowMillis: Long,
+        tempUnlockDateKey: String = todayDateKey
     ): Stage {
-        if (nowMillis < tempUnlockUntilMillis) {
+        val hasUnlockToday = tempUnlockDateKey == todayDateKey && tempUnlockUntilMillis > 0L
+        if (hasUnlockToday && nowMillis < tempUnlockUntilMillis) {
             return Stage.NONE
         }
         if (dailyLimitMinutes <= 0) {
@@ -44,8 +46,8 @@ object NoScrollStagePolicy {
         }
         val limitSeconds = dailyLimitMinutes * 60
         if (usedSecondsToday >= limitSeconds) {
-            // If user already used a temporary unlock earlier today, escalate cleanly to Stage 3
-            return if (tempUnlockUntilMillis > 0L) Stage.GENTLE_STOP else Stage.BOUNDARY
+            // Only escalate to Stage 3 if a temporary unlock was actually used today
+            return if (hasUnlockToday) Stage.GENTLE_STOP else Stage.BOUNDARY
         }
         if (usedSecondsToday >= limitSeconds / 2 && stage1ShownDateKey != todayDateKey) {
             return Stage.AWARENESS

@@ -86,7 +86,8 @@ class UsageStatsHelper(private val context: Context) {
             events = rawEvents,
             startOfDayMillis = windowStartMillis,
             nowMillis = windowEndMillis,
-            excludedPackage = context.packageName
+            excludedPackage = context.packageName,
+            zoneId = ZoneId.systemDefault()
         )
     }
 

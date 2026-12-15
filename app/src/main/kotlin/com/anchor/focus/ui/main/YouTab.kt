@@ -410,12 +410,12 @@ internal fun YouTab(
                     ) {
                         Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                             Text(
-                                text = "Advanced Diagnostics",
+                                text = "Protection Diagnostics",
                                 style = MaterialTheme.typography.titleMedium,
                                 color = MaterialTheme.colorScheme.onSurface
                             )
                             Text(
-                                text = "Service state & Node Inspector",
+                                text = "${uiState.monitorState.detectorConfidence.label} \u2022 Node Inspector",
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -437,19 +437,31 @@ internal fun YouTab(
                                 modifier = Modifier.padding(horizontal = 18.dp, vertical = 14.dp),
                                 verticalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
+                                val monitor = uiState.monitorState
                                 Text(
-                                    text = "Accessibility: ${if (uiState.monitorState.accessibilityConnected) "Connected" else "Waiting"} \u2022 Events: ${uiState.monitorState.eventsProcessedCount}",
+                                    text = "Accessibility: ${if (monitor.accessibilityConnected) "Connected" else "Inactive"} \u2022 Foreground Guard: ${if (monitor.foregroundServiceRunning) "Running" else "Stopped"}",
                                     style = MaterialTheme.typography.bodyMedium,
                                     color = MaterialTheme.colorScheme.onSurface
                                 )
                                 Text(
-                                    text = "Foreground: ${uiState.monitorState.currentForegroundPackage ?: "\u2014"}",
+                                    text = "NoScroll Detector: ${monitor.detectorConfidence.label}" +
+                                        (monitor.lastDetectorMatchLabel?.let { " ($it)" } ?: ""),
                                     style = MaterialTheme.typography.bodyMedium,
                                     color = MaterialTheme.colorScheme.primary
                                 )
-                                if (uiState.monitorState.lastBlockedEvent != null) {
+                                Text(
+                                    text = "Usage Sync: ${if (monitor.lastUsageSyncTimestampMillis > 0L) "Fresh (${monitor.eventsProcessedCount} window events)" else "Waiting for sync"}",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                Text(
+                                    text = "Foreground: ${monitor.currentForegroundPackage ?: "\u2014"}",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                if (monitor.lastBlockedEvent != null) {
                                     Text(
-                                        text = "Last intervention: ${uiState.monitorState.lastBlockedEvent}",
+                                        text = "Last intervention: ${monitor.lastBlockedEvent}",
                                         style = MaterialTheme.typography.bodyMedium,
                                         color = MaterialTheme.colorScheme.secondary
                                     )

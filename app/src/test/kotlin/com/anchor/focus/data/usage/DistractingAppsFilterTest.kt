@@ -35,7 +35,7 @@ class DistractingAppsFilterTest {
     }
 
     @Test
-    fun `always includes apps with saved rules or today usage`() {
+    fun `includes user-configured rules without falsely flagging heavily used neutral apps`() {
         assertTrue(
             DistractingAppsFilter.isLikelyDistracting(
                 packageName = "com.android.chrome",
@@ -44,12 +44,13 @@ class DistractingAppsFilterTest {
                 todayUsedMillis = 0L
             )
         )
-        assertTrue(
+        // Study / productivity / neutral apps used today must NOT be auto-classified as distracting
+        assertFalse(
             DistractingAppsFilter.isLikelyDistracting(
-                packageName = "com.android.chrome",
+                packageName = "com.example.study.reader",
                 appCategory = -1,
                 hasSavedRule = false,
-                todayUsedMillis = 120_000L
+                todayUsedMillis = 2_700_000L
             )
         )
     }

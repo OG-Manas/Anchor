@@ -1,5 +1,9 @@
 package com.anchor.focus.data.usage
 
+import java.time.Instant
+import java.time.ZoneId
+import java.time.ZoneOffset
+
 /**
  * Pure-Kotlin foreground session aggregator for Android UsageEvents.
  * Handles:
@@ -57,7 +61,8 @@ object UsageSessionAggregator {
         events: Iterable<RawUsageEvent>,
         startOfDayMillis: Long,
         nowMillis: Long,
-        excludedPackage: String? = null
+        excludedPackage: String? = null,
+        zoneId: ZoneId = ZoneOffset.UTC
     ): Map<String, PackageUsageStats> {
         if (nowMillis <= startOfDayMillis) return emptyMap()
 
@@ -147,9 +152,10 @@ object UsageSessionAggregator {
         // Credit any currently open foreground sessions up to window end
         closeAllActive(nowMillis)
 
-        val morningEnd = startOfDayMillis + 6L * HOUR_MS
-        val lateNightStart = startOfDayMillis + 22L * HOUR_MS
-        val endOfDay = startOfDayMillis + 24L * HOUR_MS
+        val startDate = Instant.ofEpochMilli(startOfDayMillis).atZone(zoneId).toLocalDate()
+        val morningEnd = startDate.atTime(6, 0).atZone(zoneId).toInstant().toEpochMilli()
+        val lateNightStart = startDate.atTime(22, 0).atZone(zoneId).toInstant().toEpochMilli()
+        val endOfDay = startDate.plusDays(1).atStartOfDay(zoneId).toInstant().toEpochMilli()
 
         val totals = HashMap<String, PackageUsageStats>(intervalsByPkg.size)
         for ((pkg, rawIntervals) in intervalsByPkg) {

@@ -2,7 +2,7 @@ package com.anchor.focus.data.usage
 
 /**
  * Pure-Kotlin filter for identifying likely distracting apps (social, video, short-form, games)
- * without cluttering the user's rule list with 150+ system/utility apps.
+ * without misclassifying legitimate study, reading, or utility apps purely by usage duration.
  */
 object DistractingAppsFilter {
 
@@ -43,9 +43,9 @@ object DistractingAppsFilter {
         packageName: String,
         appCategory: Int,
         hasSavedRule: Boolean,
-        todayUsedMillis: Long
+        @Suppress("UNUSED_PARAMETER") todayUsedMillis: Long = 0L
     ): Boolean {
-        if (hasSavedRule || todayUsedMillis >= 60_000L) return true
+        if (hasSavedRule) return true
         if (KNOWN_DISTRACTING_PACKAGES.contains(packageName)) return true
         return DISTRACTING_CATEGORIES.contains(appCategory)
     }

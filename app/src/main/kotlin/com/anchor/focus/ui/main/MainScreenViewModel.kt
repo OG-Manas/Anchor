@@ -1,6 +1,7 @@
 package com.anchor.focus.ui.main
 
 import android.app.Application
+import android.os.SystemClock
 import androidx.compose.runtime.Immutable
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
@@ -285,7 +286,11 @@ class MainScreenViewModel(application: Application) : AndroidViewModel(applicati
                     focusTickerJob?.cancel()
                     _focusRemainingSeconds.value = 0
                 } else {
-                    _focusRemainingSeconds.value = FocusEngineHelper.remainingSeconds(active, System.currentTimeMillis())
+                    _focusRemainingSeconds.value = FocusEngineHelper.remainingSeconds(
+                        state = active,
+                        nowMillis = System.currentTimeMillis(),
+                        nowElapsedMillis = SystemClock.elapsedRealtime()
+                    )
                     if (focusTickerJob == null || focusTickerJob?.isActive == false) {
                         startFocusCountdownLoop()
                     }
@@ -300,10 +305,11 @@ class MainScreenViewModel(application: Application) : AndroidViewModel(applicati
             while (isActive) {
                 val active = uiState.value.settings.activeFocusState ?: break
                 val now = System.currentTimeMillis()
-                val rem = FocusEngineHelper.remainingSeconds(active, now)
+                val elapsedNow = SystemClock.elapsedRealtime()
+                val rem = FocusEngineHelper.remainingSeconds(active, now, elapsedNow)
                 _focusRemainingSeconds.value = rem
                 if (!active.isPaused && rem <= 0) {
-                    completeActiveFocusSession(completed = true, nowMillis = now)
+                    completeActiveFocusSession(completed = true, nowMillis = now, nowElapsedMillis = elapsedNow)
                     break
                 }
                 delay(1_000L)
@@ -327,6 +333,7 @@ class MainScreenViewModel(application: Application) : AndroidViewModel(applicati
             if (currentPermissions.usageAccessGranted) {
                 usageStatsHelper.syncTodayUsageLogs(dao, statsByPkg)
                 usageStatsHelper.syncRecentUsageLogs(dao)
+                MonitorStateHolder.onUsageSynced(System.currentTimeMillis())
             }
             usageStatsHelper.enforceRetentionPolicy(dao)
             val savedRulePackages = uiState.value.appRulesByPackage.keys
@@ -373,11 +380,14 @@ class MainScreenViewModel(application: Application) : AndroidViewModel(applicati
     fun startFocusSession(mode: FocusMode, durationMinutes: Int, restrictedPackages: Set<String>) {
         val mins = durationMinutes.coerceIn(1, 180)
         val now = System.currentTimeMillis()
+        val elapsedNow = SystemClock.elapsedRealtime()
         val state = ActiveFocusState(
             mode = mode,
             plannedMinutes = mins,
             startedAtMillis = now,
             endAtMillis = now + mins * 60_000L,
+            startedElapsedMillis = elapsedNow,
+            endElapsedMillis = elapsedNow + mins * 60_000L,
             isPaused = false,
             pausedRemainingSeconds = mins * 60,
             restrictedPackages = if (mode.restrictsApps) restrictedPackages else emptySet()
@@ -392,13 +402,16 @@ class MainScreenViewModel(application: Application) : AndroidViewModel(applicati
     fun togglePauseFocusSession() {
         val current = uiState.value.settings.activeFocusState ?: return
         val now = System.currentTimeMillis()
+        val elapsedNow = SystemClock.elapsedRealtime()
         val updated = if (current.isPaused) {
             current.copy(
                 isPaused = false,
-                endAtMillis = now + current.pausedRemainingSeconds * 1_000L
+                endAtMillis = now + current.pausedRemainingSeconds * 1_000L,
+                startedElapsedMillis = elapsedNow,
+                endElapsedMillis = elapsedNow + current.pausedRemainingSeconds * 1_000L
             )
         } else {
-            val rem = FocusEngineHelper.remainingSeconds(current, now)
+            val rem = FocusEngineHelper.remainingSeconds(current, now, elapsedNow)
             current.copy(
                 isPaused = true,
                 pausedRemainingSeconds = rem
@@ -411,27 +424,44 @@ class MainScreenViewModel(application: Application) : AndroidViewModel(applicati
 
     fun endFocusSessionEarly() {
         viewModelScope.launch {
-            completeActiveFocusSession(completed = false, nowMillis = System.currentTimeMillis())
+            completeActiveFocusSession(
+                completed = false,
+                nowMillis = System.currentTimeMillis(),
+                nowElapsedMillis = SystemClock.elapsedRealtime()
+            )
         }
     }
 
-    private suspend fun completeActiveFocusSession(completed: Boolean, nowMillis: Long) {
+    private suspend fun completeActiveFocusSession(
+        completed: Boolean,
+        nowMillis: Long,
+        nowElapsedMillis: Long = SystemClock.elapsedRealtime()
+    ) {
         val active = uiState.value.settings.activeFocusState ?: return
         preferences.saveActiveFocusState(null)
-        val actualSecs = FocusEngineHelper.elapsedSeconds(active, nowMillis)
-        val reclaimedSecs = FocusEngineHelper.conservativeFocusReclaimSeconds(actualSecs, completed)
-        val entity = CompletedFocusSessionEntity(
-            dateKey = LocalDate.now().toString(),
+        val actualSecs = FocusEngineHelper.elapsedSeconds(active, nowMillis, nowElapsedMillis)
+        val slices = FocusEngineHelper.splitSessionAcrossDays(
             startMillis = active.startedAtMillis,
             endMillis = nowMillis,
-            plannedMinutes = active.plannedMinutes,
-            actualSeconds = actualSecs,
-            modeName = active.mode.name,
-            completed = completed,
-            estimatedReclaimedSeconds = reclaimedSecs
+            totalActualSeconds = actualSecs,
+            completed = completed
         )
-        val rowId = dao.insertCompletedFocusSession(entity)
-        _lastCompletedFocus.value = entity.copy(id = rowId)
+        var lastSaved: CompletedFocusSessionEntity? = null
+        for (slice in slices) {
+            val entity = CompletedFocusSessionEntity(
+                dateKey = slice.dateKey,
+                startMillis = slice.startMillis,
+                endMillis = slice.endMillis,
+                plannedMinutes = active.plannedMinutes,
+                actualSeconds = slice.actualSeconds,
+                modeName = active.mode.name,
+                completed = completed,
+                estimatedReclaimedSeconds = slice.estimatedReclaimedSeconds
+            )
+            val rowId = dao.insertCompletedFocusSession(entity)
+            lastSaved = entity.copy(id = rowId)
+        }
+        _lastCompletedFocus.value = lastSaved
     }
 
     fun saveFocusReflection(sessionId: Long, reflection: String) {

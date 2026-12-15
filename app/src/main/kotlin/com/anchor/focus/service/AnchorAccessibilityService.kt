@@ -5,6 +5,7 @@ import android.content.Context
 import android.os.Handler
 import android.os.Looper
 import android.os.PowerManager
+import android.os.SystemClock
 import android.view.accessibility.AccessibilityEvent
 import com.anchor.focus.AnchorApplication
 import com.anchor.focus.core.security.SafetyGuard
@@ -194,6 +195,7 @@ class AnchorAccessibilityService : AccessibilityService() {
             if (inspection.isShortFormDetected) {
                 val label = inspection.matchedRuleLabel ?: "Short-Form"
                 currentShortFormLabel = label
+                MonitorStateHolder.onDetectorMatched(label, isWholeApp = currentlyInWholeAppShortForm)
                 evaluateAndHandleNoScroll(pkg, label, settings, now)
             }
         }
@@ -202,7 +204,7 @@ class AnchorAccessibilityService : AccessibilityService() {
     private fun handleFocusRestriction(pkg: String, settings: AnchorSettings, nowMillis: Long): Boolean {
         val focus = settings.activeFocusState ?: return false
         if (!focus.mode.restrictsApps || focus.isPaused) return false
-        val remainingSecs = FocusEngineHelper.remainingSeconds(focus, nowMillis)
+        val remainingSecs = FocusEngineHelper.remainingSeconds(focus, nowMillis, SystemClock.elapsedRealtime())
         if (remainingSecs <= 0 || !focus.restrictedPackages.contains(pkg)) return false
 
         val minsLeft = ((remainingSecs + 59) / 60).coerceAtLeast(1)
@@ -313,7 +315,8 @@ class AnchorAccessibilityService : AccessibilityService() {
             todayDateKey = today,
             stage1ShownDateKey = settings.noScrollStage1DateKey,
             tempUnlockUntilMillis = settings.noScrollTempUnlockUntilMillis,
-            nowMillis = nowMillis
+            nowMillis = nowMillis,
+            tempUnlockDateKey = settings.noScrollTempUnlockDateKey
         )
         if (stage == NoScrollStagePolicy.Stage.NONE) return
         if (nowMillis - lastNoScrollOverlayMillis < 1_500L) return
