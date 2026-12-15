@@ -64,4 +64,17 @@ class NoScrollStagePolicyTest {
         )
         assertEquals(NoScrollStagePolicy.Stage.BOUNDARY, stage)
     }
+
+    @Test
+    fun `per-platform scroll blocking defaults enabled and honors disabledScrollPackages`() {
+        val defaults = com.anchor.focus.data.preferences.AnchorSettings()
+        assertEquals(true, defaults.isScrollPlatformEnabled(setOf("com.instagram.android")))
+        assertEquals(true, defaults.isScrollPlatformEnabled(setOf("com.google.android.youtube")))
+        assertEquals(true, defaults.isScrollPlatformEnabled(setOf("com.facebook.katana")))
+        assertEquals(true, defaults.isScrollPlatformEnabled(setOf("com.snapchat.android")))
+
+        val disabledReels = defaults.copy(disabledScrollPackages = setOf("com.instagram.android"))
+        assertEquals(false, disabledReels.isScrollPlatformEnabled(setOf("com.instagram.android")))
+        assertEquals(true, disabledReels.isScrollPlatformEnabled(setOf("com.google.android.youtube")))
+    }
 }

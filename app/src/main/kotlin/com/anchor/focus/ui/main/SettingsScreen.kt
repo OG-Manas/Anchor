@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.AccessibilityNew
 import androidx.compose.material.icons.rounded.BatteryChargingFull
 import androidx.compose.material.icons.rounded.ExpandLess
@@ -54,6 +55,7 @@ import java.time.format.DateTimeFormatter
 @Composable
 internal fun SettingsScreen(
     uiState: DashboardUiState,
+    openScrollBlockingInitially: Boolean = false,
     onBack: () -> Unit,
     onToggleMaster: (Boolean) -> Unit,
     onPauseProtection: (Int) -> Unit,
@@ -63,6 +65,7 @@ internal fun SettingsScreen(
     onToggleBePresent: (Boolean) -> Unit,
     onToggleNoScroll: (Boolean) -> Unit,
     onToggleBlockWholeTikTok: (Boolean) -> Unit,
+    onToggleScrollPlatform: (Set<String>, Boolean) -> Unit = { _, _ -> },
     onToggleStrict: (Boolean) -> Unit,
     onOpenPinSetup: () -> Unit,
     onEditAppRule: (AppUsageSummary) -> Unit,
@@ -84,9 +87,28 @@ internal fun SettingsScreen(
     onOpenFocusTab: () -> Unit
 ) {
     var diagnosticsExpanded by rememberSaveable { mutableStateOf(false) }
+    var showScrollBlocking by rememberSaveable(openScrollBlockingInitially) {
+        mutableStateOf(openScrollBlockingInitially)
+    }
     var confirmAction by remember { mutableStateOf<String?>(null) }
     val settings = uiState.settings
     val isPaused = settings.isProtectionPausedNow()
+
+    if (showScrollBlocking) {
+        ScrollBlockingSettingsContent(
+            uiState = uiState,
+            onBack = {
+                if (openScrollBlockingInitially) onBack() else showScrollBlocking = false
+            },
+            onToggleNoScroll = onToggleNoScroll,
+            onToggleBlockWholeTikTok = onToggleBlockWholeTikTok,
+            onToggleScrollPlatform = onToggleScrollPlatform,
+            onSelectBudget = onSelectBudget,
+            onToggleInspector = onToggleInspector,
+            onGrantAccessibility = onGrantAccessibility
+        )
+        return
+    }
 
     Column(modifier = Modifier.fillMaxSize()) {
         Row(
@@ -221,6 +243,45 @@ internal fun SettingsScreen(
                                     Text("App info")
                                 }
                             }
+                        }
+
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
+
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { showScrollBlocking = true }
+                                .padding(vertical = 4.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Scroll Blocking",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                Text(
+                                    text = if (!uiState.permissions.accessibilityEnabled) {
+                                        "Accessibility required \u2022 Tap to configure"
+                                    } else if (settings.noScrollEnabled) {
+                                        "Active (${settings.shortFormUsedSecondsToday / 60}m / ${settings.shortFormDailyLimitMinutes}m today)"
+                                    } else {
+                                        "Off \u2022 Platforms, budget & detection health"
+                                    },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = if (settings.noScrollEnabled && uiState.permissions.accessibilityEnabled) {
+                                        MaterialTheme.colorScheme.primary
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                    }
+                                )
+                            }
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                                contentDescription = "Open Scroll Blocking",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
                         }
 
                         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
@@ -847,5 +908,306 @@ internal fun SettingsScreen(
                 }
             }
         )
+    }
+}
+
+private data class SupportedScrollPlatform(
+    val title: String,
+    val subtitle: String,
+    val packages: Set<String>
+)
+
+private val SUPPORTED_SCROLL_PLATFORMS = listOf(
+    SupportedScrollPlatform(
+        title = "Instagram Reels",
+        subtitle = "Detects Reels feed via accessibility nodes",
+        packages = setOf("com.instagram.android")
+    ),
+    SupportedScrollPlatform(
+        title = "YouTube Shorts",
+        subtitle = "Detects Shorts player via accessibility nodes",
+        packages = setOf("com.google.android.youtube")
+    ),
+    SupportedScrollPlatform(
+        title = "Facebook Reels",
+        subtitle = "Detects Reels viewer via accessibility nodes",
+        packages = setOf("com.facebook.katana")
+    ),
+    SupportedScrollPlatform(
+        title = "Snapchat Spotlight",
+        subtitle = "Detects Spotlight container via accessibility nodes",
+        packages = setOf("com.snapchat.android")
+    )
+)
+
+@Composable
+private fun ScrollBlockingSettingsContent(
+    uiState: DashboardUiState,
+    onBack: () -> Unit,
+    onToggleNoScroll: (Boolean) -> Unit,
+    onToggleBlockWholeTikTok: (Boolean) -> Unit,
+    onToggleScrollPlatform: (Set<String>, Boolean) -> Unit,
+    onSelectBudget: (Int) -> Unit,
+    onToggleInspector: (Boolean) -> Unit,
+    onGrantAccessibility: () -> Unit
+) {
+    val settings = uiState.settings
+    val monitor = uiState.monitorState
+    val accessibilityReady = uiState.permissions.accessibilityEnabled
+
+    Column(modifier = Modifier.fillMaxSize()) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            IconButton(onClick = onBack) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                    contentDescription = "Back"
+                )
+            }
+            Column(modifier = Modifier.padding(start = 4.dp)) {
+                Text(
+                    text = "Scroll Blocking",
+                    style = MaterialTheme.typography.headlineSmall,
+                    color = MaterialTheme.colorScheme.onBackground
+                )
+                Text(
+                    text = "Short-form feed detection & daily budget",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
+
+        LazyColumn(
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(horizontal = 20.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(18.dp)
+        ) {
+            if (!accessibilityReady) {
+                item(key = "scroll_accessibility_missing") {
+                    AnchorCard {
+                        Column(
+                            modifier = Modifier.padding(18.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Text(
+                                text = "Accessibility permission required",
+                                style = MaterialTheme.typography.titleMedium,
+                                color = MaterialTheme.colorScheme.error
+                            )
+                            Text(
+                                text = "Scroll Blocking uses Android's Accessibility Service on-device to recognize short-form video feeds (like Reels or Shorts) without blocking the rest of the app. Enable Accessibility to activate detection.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Button(
+                                onClick = onGrantAccessibility,
+                                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                            ) {
+                                Text("Enable Accessibility")
+                            }
+                        }
+                    }
+                }
+            }
+
+            item(key = "scroll_master") {
+                AnchorCard {
+                    Column(
+                        modifier = Modifier.padding(18.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Master Scroll Blocking",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                Text(
+                                    text = "50% Awareness \u2192 100% Boundary \u2192 2m unlock \u2192 Gentle Stop",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            Switch(
+                                checked = settings.noScrollEnabled,
+                                onCheckedChange = onToggleNoScroll
+                            )
+                        }
+                    }
+                }
+            }
+
+            item(key = "scroll_budget") {
+                AnchorCard {
+                    Column(
+                        modifier = Modifier.padding(18.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Text(
+                            text = "DAILY SHORT-FORM BUDGET",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Text(
+                            text = "Used today: ${settings.shortFormUsedSecondsToday / 60}m of ${settings.shortFormDailyLimitMinutes}m",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            listOf(0, 5, 10, 15, 20, 30).forEach { mins ->
+                                FilterChip(
+                                    selected = settings.shortFormDailyLimitMinutes == mins,
+                                    onClick = { onSelectBudget(mins) },
+                                    label = { Text("${mins}m") },
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
+                        }
+                        Text(
+                            text = "At 50% of your budget, Anchor shows a gentle awareness prompt. At 100%, you get a Boundary check with an optional 2-minute unlock before Gentle Stop.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+            }
+
+            item(key = "scroll_platforms") {
+                AnchorCard {
+                    Column(
+                        modifier = Modifier.padding(18.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Text(
+                            text = "SUPPORTED PLATFORMS",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        SUPPORTED_SCROLL_PLATFORMS.forEachIndexed { idx, platform ->
+                            val enabled = settings.isScrollPlatformEnabled(platform.packages)
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = platform.title,
+                                        style = MaterialTheme.typography.titleSmall,
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                    Text(
+                                        text = platform.subtitle,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                Switch(
+                                    checked = enabled,
+                                    enabled = settings.noScrollEnabled,
+                                    onCheckedChange = { onToggleScrollPlatform(platform.packages, it) }
+                                )
+                            }
+                            if (idx < SUPPORTED_SCROLL_PLATFORMS.lastIndex) {
+                                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f))
+                            }
+                        }
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "TikTok (whole-app protection)",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                Text(
+                                    text = "TikTok is an all-short-form app and uses whole-app scope",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            Switch(
+                                checked = settings.blockWholeTikTokEnabled,
+                                enabled = settings.noScrollEnabled,
+                                onCheckedChange = onToggleBlockWholeTikTok
+                            )
+                        }
+                    }
+                }
+            }
+
+            item(key = "scroll_detection_health") {
+                val lastMatchText = if (monitor.lastDetectorMatchTimestampMillis > 0L) {
+                    val timeStr = Instant.ofEpochMilli(monitor.lastDetectorMatchTimestampMillis)
+                        .atZone(ZoneId.systemDefault())
+                        .format(DateTimeFormatter.ofPattern("MMM d, HH:mm"))
+                    "${monitor.lastDetectorMatchLabel ?: "Feed"} at $timeStr"
+                } else {
+                    "No short-form feed detected yet"
+                }
+                AnchorCard {
+                    Column(
+                        modifier = Modifier.padding(18.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text(
+                            text = "DETECTION HEALTH",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Text(
+                            text = "Status: ${monitor.detectorConfidence.label}",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                        Text(
+                            text = "Last successful detection: $lastMatchText",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        if (monitor.watchlistInspectionsWithoutMatch > 0) {
+                            Text(
+                                text = "Watchlist inspections without match: ${monitor.watchlistInspectionsWithoutMatch}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "Node Inspector (advanced)",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Switch(
+                                checked = settings.nodeInspectorEnabled,
+                                onCheckedChange = onToggleInspector
+                            )
+                        }
+                    }
+                }
+            }
+        }
     }
 }

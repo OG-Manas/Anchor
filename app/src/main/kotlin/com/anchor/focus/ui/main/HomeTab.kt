@@ -58,7 +58,8 @@ internal fun HomeTab(
     onOpenFocusTab: () -> Unit,
     onOpenPlanTab: () -> Unit,
     onOpenMeTab: () -> Unit,
-    onOpenSettings: () -> Unit
+    onOpenSettings: () -> Unit,
+    onOpenScrollBlocking: () -> Unit = onOpenSettings
 ) {
     var showMethodologyDialog by remember { mutableStateOf(false) }
 
@@ -208,6 +209,34 @@ internal fun HomeTab(
                             text = "Screen-time goal: ${formatMinutesCompact(screenMinutes)} of ${formatMinutesCompact(goalMins)}",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f))
+                    val scrollStatus = when {
+                        !uiState.permissions.accessibilityEnabled -> "Accessibility off"
+                        !uiState.settings.noScrollEnabled -> "Off"
+                        else -> "Active \u2022 ${uiState.settings.shortFormUsedSecondsToday / 60}m / ${uiState.settings.shortFormDailyLimitMinutes}m"
+                    }
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable(onClick = onOpenScrollBlocking),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "Scroll Blocking",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Text(
+                            text = scrollStatus,
+                            style = MaterialTheme.typography.labelMedium,
+                            color = if (uiState.settings.noScrollEnabled && uiState.permissions.accessibilityEnabled) {
+                                MaterialTheme.colorScheme.primary
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            }
                         )
                     }
                 }

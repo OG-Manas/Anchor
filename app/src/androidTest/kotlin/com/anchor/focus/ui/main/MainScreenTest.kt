@@ -123,6 +123,52 @@ class MainScreenTest {
     }
 
     @Test
+    fun scrollBlockingSettings_displaysPlatformsAndAccessibilityExplanation() {
+        composeTestRule.setContent {
+            AnchorTheme {
+                SettingsScreen(
+                    uiState = DashboardUiState(
+                        permissions = PermissionHealthState(accessibilityEnabled = false)
+                    ),
+                    openScrollBlockingInitially = true,
+                    onBack = {},
+                    onToggleMaster = {},
+                    onPauseProtection = {},
+                    onResumeProtection = {},
+                    onSelectBudget = {},
+                    onSetDailyScreenTimeGoal = {},
+                    onToggleBePresent = {},
+                    onToggleNoScroll = {},
+                    onToggleBlockWholeTikTok = {},
+                    onToggleStrict = {},
+                    onOpenPinSetup = {},
+                    onEditAppRule = {},
+                    onOpenAddApp = {},
+                    onReplayRealityCheck = {},
+                    onSetReclaimGoal = {},
+                    onSetComparisonUnit = {},
+                    onSetThemeMode = {},
+                    onGrantUsage = {},
+                    onGrantAccessibility = {},
+                    onGrantBattery = {},
+                    onGrantNotifications = {},
+                    onOpenAppSettings = {},
+                    onToggleInspector = {},
+                    onExportData = {},
+                    onClearHistory = {},
+                    onResetAnchor = {},
+                    onOpenPlanTab = {},
+                    onOpenFocusTab = {}
+                )
+            }
+        }
+        composeTestRule.onNodeWithText("Scroll Blocking").assertIsDisplayed()
+        composeTestRule.onNodeWithText("Accessibility permission required").assertIsDisplayed()
+        composeTestRule.onNodeWithText("Instagram Reels").assertIsDisplayed()
+        composeTestRule.onNodeWithText("YouTube Shorts").assertIsDisplayed()
+    }
+
+    @Test
     fun todayLightThemeShowsHonestUnavailableAndBaselineMessagesWhenPermissionsMissing() {
         composeTestRule.setContent {
             AnchorTheme(themeMode = ThemeMode.LIGHT) {

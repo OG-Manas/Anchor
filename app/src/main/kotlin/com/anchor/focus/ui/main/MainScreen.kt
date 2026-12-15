@@ -75,6 +75,7 @@ fun MainScreen(
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     var selectedTab by rememberSaveable { mutableStateOf(AnchorTab.HOME) }
     var showSettings by rememberSaveable { mutableStateOf(false) }
+    var openScrollBlockingDirectly by rememberSaveable { mutableStateOf(false) }
     var editingApp by remember { mutableStateOf<AppUsageSummary?>(null) }
     var showAddAppSheet by remember { mutableStateOf(false) }
     var showWeeklyRecap by remember { mutableStateOf(false) }
@@ -121,12 +122,24 @@ fun MainScreen(
         uiState = uiState,
         selectedTab = selectedTab,
         showSettings = showSettings,
+        openScrollBlockingInitially = openScrollBlockingDirectly,
         onSelectTab = {
             showSettings = false
+            openScrollBlockingDirectly = false
             selectedTab = it
         },
-        onOpenSettings = { showSettings = true },
-        onCloseSettings = { showSettings = false },
+        onOpenSettings = {
+            openScrollBlockingDirectly = false
+            showSettings = true
+        },
+        onOpenScrollBlocking = {
+            openScrollBlockingDirectly = true
+            showSettings = true
+        },
+        onCloseSettings = {
+            showSettings = false
+            openScrollBlockingDirectly = false
+        },
         onToggleMaster = viewModel::toggleMasterProtection,
         onPauseProtection = viewModel::pauseProtectionForMinutes,
         onResumeProtection = viewModel::resumeProtectionNow,
@@ -135,6 +148,7 @@ fun MainScreen(
         onToggleBePresent = viewModel::toggleBePresent,
         onToggleNoScroll = viewModel::toggleNoScroll,
         onToggleBlockWholeTikTok = viewModel::toggleBlockWholeTikTok,
+        onToggleScrollPlatform = viewModel::toggleScrollPlatform,
         onToggleStrict = viewModel::toggleStrictMode,
         onOpenPinSetup = viewModel::requestPinSetupOrUpdate,
         onEditAppRule = { editingApp = it },
@@ -277,8 +291,10 @@ internal fun MainScreenContent(
     uiState: DashboardUiState,
     selectedTab: AnchorTab,
     showSettings: Boolean = false,
+    openScrollBlockingInitially: Boolean = false,
     onSelectTab: (AnchorTab) -> Unit,
     onOpenSettings: () -> Unit = {},
+    onOpenScrollBlocking: () -> Unit = {},
     onCloseSettings: () -> Unit = {},
     onToggleMaster: (Boolean) -> Unit,
     onPauseProtection: (Int) -> Unit,
@@ -288,6 +304,7 @@ internal fun MainScreenContent(
     onToggleBePresent: (Boolean) -> Unit,
     onToggleNoScroll: (Boolean) -> Unit,
     onToggleBlockWholeTikTok: (Boolean) -> Unit,
+    onToggleScrollPlatform: (Set<String>, Boolean) -> Unit = { _, _ -> },
     onToggleStrict: (Boolean) -> Unit,
     onOpenPinSetup: () -> Unit,
     onEditAppRule: (AppUsageSummary) -> Unit,
@@ -353,6 +370,7 @@ internal fun MainScreenContent(
                 ) {
                     SettingsScreen(
                         uiState = uiState,
+                        openScrollBlockingInitially = openScrollBlockingInitially,
                         onBack = onCloseSettings,
                         onToggleMaster = onToggleMaster,
                         onPauseProtection = onPauseProtection,
@@ -362,6 +380,7 @@ internal fun MainScreenContent(
                         onToggleBePresent = onToggleBePresent,
                         onToggleNoScroll = onToggleNoScroll,
                         onToggleBlockWholeTikTok = onToggleBlockWholeTikTok,
+                        onToggleScrollPlatform = onToggleScrollPlatform,
                         onToggleStrict = onToggleStrict,
                         onOpenPinSetup = onOpenPinSetup,
                         onEditAppRule = onEditAppRule,
@@ -402,7 +421,8 @@ internal fun MainScreenContent(
                             onOpenFocusTab = { onSelectTab(AnchorTab.FOCUS) },
                             onOpenPlanTab = { onSelectTab(AnchorTab.PLAN) },
                             onOpenMeTab = { onSelectTab(AnchorTab.ME) },
-                            onOpenSettings = onOpenSettings
+                            onOpenSettings = onOpenSettings,
+                            onOpenScrollBlocking = onOpenScrollBlocking
                         )
 
                         AnchorTab.FOCUS -> FocusTab(

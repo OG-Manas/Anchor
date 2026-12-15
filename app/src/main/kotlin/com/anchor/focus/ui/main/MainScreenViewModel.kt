@@ -66,6 +66,7 @@ sealed interface ProtectedAction {
     data object DisableBePresent : ProtectedAction
     data object DisableNoScroll : ProtectedAction
     data object DisableWholeTikTok : ProtectedAction
+    data class DisableScrollPlatform(val packages: Set<String>) : ProtectedAction
     data object UpdatePin : ProtectedAction
     data class PauseProtection(val minutes: Int) : ProtectedAction
     data class ChangeShortFormLimit(val minutes: Int) : ProtectedAction
@@ -711,6 +712,14 @@ class MainScreenViewModel(application: Application) : AndroidViewModel(applicati
         viewModelScope.launch { preferences.setBlockWholeTikTokEnabled(enabled) }
     }
 
+    fun toggleScrollPlatform(packages: Set<String>, enabled: Boolean) {
+        if (!enabled && uiState.value.settings.strictModeEnabled) {
+            requestPinFor(ProtectedAction.DisableScrollPlatform(packages))
+            return
+        }
+        viewModelScope.launch { preferences.setScrollPlatformEnabled(packages, enabled) }
+    }
+
     fun setShortFormDailyLimit(minutes: Int) {
         val current = uiState.value.settings
         if (current.strictModeEnabled && minutes > current.shortFormDailyLimitMinutes) {
@@ -841,6 +850,7 @@ class MainScreenViewModel(application: Application) : AndroidViewModel(applicati
                     preferences.appendProtectionAudit("NO_SCROLL_DISABLED", "Disabled via PIN verification")
                 }
                 ProtectedAction.DisableWholeTikTok -> preferences.setBlockWholeTikTokEnabled(false)
+                is ProtectedAction.DisableScrollPlatform -> preferences.setScrollPlatformEnabled(action.packages, false)
                 ProtectedAction.UpdatePin -> _showPinSetup.value = true
                 is ProtectedAction.PauseProtection -> {
                     preferences.triggerEmergencyPause(action.minutes * 60_000L)

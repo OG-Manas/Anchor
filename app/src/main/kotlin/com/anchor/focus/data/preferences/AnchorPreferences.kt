@@ -69,8 +69,12 @@ data class AnchorSettings(
     val emergencyPauseUntilMillis: Long = 0L,
     val timeBoxUnlocks: Map<String, Long> = emptyMap(),
     val activeFocusState: ActiveFocusState? = null,
-    val protectionAuditLog: List<ProtectionAuditEntry> = emptyList()
+    val protectionAuditLog: List<ProtectionAuditEntry> = emptyList(),
+    val disabledScrollPackages: Set<String> = emptySet()
 ) {
+    fun isScrollPlatformEnabled(packages: Set<String>): Boolean {
+        return packages.none { it in disabledScrollPackages }
+    }
     val shortFormRemainingSeconds: Int
         get() = ((shortFormDailyLimitMinutes * 60) - shortFormUsedSecondsToday).coerceAtLeast(0)
 
@@ -111,6 +115,7 @@ class AnchorPreferences(private val context: Context) {
         val TIME_BOX_UNLOCKS_JSON = stringPreferencesKey("time_box_unlocks_json")
         val ACTIVE_FOCUS_JSON = stringPreferencesKey("active_focus_json")
         val PROTECTION_AUDIT_JSON = stringPreferencesKey("protection_audit_json")
+        val DISABLED_SCROLL_PACKAGES_JSON = stringPreferencesKey("disabled_scroll_packages_json")
     }
 
     val settingsFlow: Flow<AnchorSettings> = context.anchorDataStore.data.map { prefs ->
@@ -157,7 +162,8 @@ class AnchorPreferences(private val context: Context) {
             emergencyPauseUntilMillis = prefs[Keys.EMERGENCY_PAUSE_UNTIL] ?: 0L,
             timeBoxUnlocks = parseUnlocksMap(prefs[Keys.TIME_BOX_UNLOCKS_JSON]),
             activeFocusState = parseFocusState(prefs[Keys.ACTIVE_FOCUS_JSON]),
-            protectionAuditLog = ProtectionAuditLog.parseJson(prefs[Keys.PROTECTION_AUDIT_JSON])
+            protectionAuditLog = ProtectionAuditLog.parseJson(prefs[Keys.PROTECTION_AUDIT_JSON]),
+            disabledScrollPackages = parseStringSet(prefs[Keys.DISABLED_SCROLL_PACKAGES_JSON])
         )
     }
 
@@ -171,6 +177,18 @@ class AnchorPreferences(private val context: Context) {
 
     suspend fun setBlockWholeTikTokEnabled(enabled: Boolean) {
         context.anchorDataStore.edit { it[Keys.BLOCK_WHOLE_TIKTOK] = enabled }
+    }
+
+    suspend fun setScrollPlatformEnabled(packages: Set<String>, enabled: Boolean) {
+        context.anchorDataStore.edit { prefs ->
+            val current = parseStringSet(prefs[Keys.DISABLED_SCROLL_PACKAGES_JSON]).toMutableSet()
+            if (enabled) {
+                current.removeAll(packages)
+            } else {
+                current.addAll(packages)
+            }
+            prefs[Keys.DISABLED_SCROLL_PACKAGES_JSON] = encodeStringSet(current)
+        }
     }
 
     suspend fun setBePresentEnabled(enabled: Boolean) {
@@ -337,6 +355,26 @@ class AnchorPreferences(private val context: Context) {
 
     suspend fun resetAllPreferences() {
         context.anchorDataStore.edit { it.clear() }
+    }
+
+    private fun parseStringSet(rawJson: String?): Set<String> {
+        if (rawJson.isNullOrBlank()) return emptySet()
+        return try {
+            val arr = JSONArray(rawJson)
+            buildSet {
+                for (i in 0 until arr.length()) {
+                    arr.optString(i).takeIf { it.isNotBlank() }?.let { add(it) }
+                }
+            }
+        } catch (_: Exception) {
+            emptySet()
+        }
+    }
+
+    private fun encodeStringSet(values: Set<String>): String {
+        val arr = JSONArray()
+        values.sorted().forEach { arr.put(it) }
+        return arr.toString()
     }
 
     private fun parseUnlocksMap(rawJson: String?): Map<String, Long> {

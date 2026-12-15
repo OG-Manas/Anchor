@@ -184,7 +184,8 @@ class AnchorAccessibilityService : AccessibilityService() {
         }
 
         // NoScroll Progressive 3-Stage Engine (Watchlist-only)
-        if (settings.noScrollEnabled && isShortFormWatchlist) {
+        val isScrollPlatformEnabled = !settings.disabledScrollPackages.contains(pkg)
+        if (settings.noScrollEnabled && isShortFormWatchlist && isScrollPlatformEnabled) {
             if (isContentChange && (now - lastContentInspectMillis) < 500L && !settings.nodeInspectorEnabled) {
                 return
             }
