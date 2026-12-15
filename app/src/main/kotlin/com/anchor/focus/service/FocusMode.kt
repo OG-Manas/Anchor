@@ -12,6 +12,24 @@ enum class FocusMode(val title: String, val subtitle: String, val restrictsApps:
     CUSTOM("Custom", "Custom duration and app restrictions", true)
 }
 
+enum class FocusTimerStyle(val title: String, val subtitle: String) {
+    COUNTDOWN("Countdown", "Fixed duration timer"),
+    POMODORO("Pomodoro", "25m focus \u00B7 5m break rhythm"),
+    STOPWATCH("Stopwatch", "Open-ended focus, finish when ready")
+}
+
+object FocusSubjects {
+    val PRESETS = listOf(
+        "Physics",
+        "Mathematics",
+        "Chemistry",
+        "Biology",
+        "Coding",
+        "Reading",
+        "Writing"
+    )
+}
+
 data class DailyFocusSlice(
     val dateKey: String,
     val startMillis: Long,
@@ -32,6 +50,7 @@ object FocusEngineHelper {
         nowMillis: Long,
         nowElapsedMillis: Long = -1L
     ): Int {
+        if (state.timerStyle == FocusTimerStyle.STOPWATCH) return 0
         if (state.isPaused) return state.pausedRemainingSeconds.coerceAtLeast(0)
         val canUseMonotonic = nowElapsedMillis >= 0L &&
             state.endElapsedMillis > 0L &&
@@ -49,9 +68,36 @@ object FocusEngineHelper {
         nowMillis: Long,
         nowElapsedMillis: Long = -1L
     ): Int {
+        if (state.timerStyle == FocusTimerStyle.STOPWATCH) {
+            if (state.isPaused) return state.accumulatedPausedSeconds.coerceAtLeast(0)
+            val canUseMonotonic = nowElapsedMillis >= 0L &&
+                state.startedElapsedMillis > 0L &&
+                nowElapsedMillis >= state.startedElapsedMillis
+            val deltaMillis = if (canUseMonotonic) {
+                nowElapsedMillis - state.startedElapsedMillis
+            } else {
+                nowMillis - state.startedAtMillis
+            }
+            val runSecs = (deltaMillis / 1000L).toInt().coerceAtLeast(0)
+            return (state.accumulatedPausedSeconds + runSecs).coerceIn(0, 24 * 3600)
+        }
         val plannedSeconds = state.plannedMinutes * 60
         val remaining = remainingSeconds(state, nowMillis, nowElapsedMillis)
         return (plannedSeconds - remaining).coerceIn(0, plannedSeconds)
+    }
+
+    /**
+     * Seconds shown on the active focus clock: elapsed count-up for STOPWATCH,
+     * remaining countdown for COUNTDOWN and POMODORO.
+     */
+    fun displaySeconds(
+        state: ActiveFocusState,
+        nowMillis: Long,
+        nowElapsedMillis: Long = -1L
+    ): Int = if (state.timerStyle == FocusTimerStyle.STOPWATCH) {
+        elapsedSeconds(state, nowMillis, nowElapsedMillis)
+    } else {
+        remainingSeconds(state, nowMillis, nowElapsedMillis)
     }
 
     /**

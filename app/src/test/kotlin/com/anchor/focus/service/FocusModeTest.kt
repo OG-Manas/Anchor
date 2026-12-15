@@ -62,4 +62,40 @@ class FocusModeTest {
         assertEquals(10 * 60, slices[1].actualSeconds)
         assertEquals(10 * 60, slices[1].estimatedReclaimedSeconds)
     }
+
+    @Test
+    fun `stopwatch tracks monotonic elapsed time across pause and resume`() {
+        val pausedState = ActiveFocusState(
+            mode = FocusMode.STUDY,
+            timerStyle = FocusTimerStyle.STOPWATCH,
+            subject = "Physics",
+            taskName = "Optics",
+            plannedMinutes = 0,
+            startedAtMillis = 10_000L,
+            endAtMillis = 0L,
+            startedElapsedMillis = 5_000L,
+            endElapsedMillis = 0L,
+            isPaused = true,
+            accumulatedPausedSeconds = 300,
+            interruptionCount = 1
+        )
+        assertEquals(300, FocusEngineHelper.elapsedSeconds(pausedState, 999_000L, 999_000L))
+        assertEquals(300, FocusEngineHelper.displaySeconds(pausedState, 999_000L, 999_000L))
+        assertEquals(0, FocusEngineHelper.remainingSeconds(pausedState, 999_000L, 999_000L))
+
+        // Resumed for 120s more (wall clock skewed, monotonic clock moves +120s)
+        val resumedState = pausedState.copy(
+            isPaused = false,
+            startedAtMillis = 200_000L,
+            startedElapsedMillis = 100_000L
+        )
+        val elapsed = FocusEngineHelper.elapsedSeconds(
+            state = resumedState,
+            nowMillis = 5_000_000L,
+            nowElapsedMillis = 220_000L
+        )
+        assertEquals(420, elapsed)
+        assertEquals(420, FocusEngineHelper.displaySeconds(resumedState, 5_000_000L, 220_000L))
+        assertEquals(420, FocusEngineHelper.conservativeFocusReclaimSeconds(elapsed, completed = true))
+    }
 }

@@ -16,11 +16,13 @@ import com.anchor.focus.data.local.InterventionLogEntity
 import com.anchor.focus.data.local.PersonalDataExporter
 import com.anchor.focus.data.preferences.ActiveFocusState
 import com.anchor.focus.data.preferences.AnchorSettings
+import com.anchor.focus.data.reclaim.ProductivityAnalytics
 import com.anchor.focus.data.reclaim.ReclaimCalculator
 import com.anchor.focus.data.usage.AppUsageSummary
 import com.anchor.focus.service.AnchorMonitorService
 import com.anchor.focus.service.FocusEngineHelper
 import com.anchor.focus.service.FocusMode
+import com.anchor.focus.service.FocusTimerStyle
 import com.anchor.focus.service.LiveMonitorState
 import com.anchor.focus.service.MonitorStateHolder
 import com.anchor.focus.ui.theme.ThemeMode
@@ -85,6 +87,8 @@ data class DashboardUiState(
     val monthlyHeatmapMillis: Map<String, Long> = emptyMap(),
     val completedFocusToday: List<CompletedFocusSessionEntity> = emptyList(),
     val focusHistory: List<CompletedFocusSessionEntity> = emptyList(),
+    val todayProductivity: ProductivityAnalytics.TodayProductivitySummary = ProductivityAnalytics.summarizeToday(emptyList()),
+    val weeklyProductivity: ProductivityAnalytics.WeeklyProductivitySummary = ProductivityAnalytics.summarizeWeekly(emptyList()),
     val focusRemainingSeconds: Int = 0,
     val lastCompletedFocus: CompletedFocusSessionEntity? = null,
     val showRealityCheckOverride: Boolean = false,
@@ -257,6 +261,8 @@ class MainScreenViewModel(application: Application) : AndroidViewModel(applicati
             monthlyHeatmapMillis = monthlyHeatmap,
             completedFocusToday = focusByDate[today].orEmpty(),
             focusHistory = history.focusSessions,
+            todayProductivity = ProductivityAnalytics.summarizeToday(focusByDate[today].orEmpty()),
+            weeklyProductivity = ProductivityAnalytics.summarizeWeekly(history.focusSessions),
             focusRemainingSeconds = focusModal.remainingSeconds,
             lastCompletedFocus = focusModal.lastCompleted,
             showRealityCheckOverride = focusModal.realityOverride,
@@ -286,7 +292,7 @@ class MainScreenViewModel(application: Application) : AndroidViewModel(applicati
                     focusTickerJob?.cancel()
                     _focusRemainingSeconds.value = 0
                 } else {
-                    _focusRemainingSeconds.value = FocusEngineHelper.remainingSeconds(
+                    _focusRemainingSeconds.value = FocusEngineHelper.displaySeconds(
                         state = active,
                         nowMillis = System.currentTimeMillis(),
                         nowElapsedMillis = SystemClock.elapsedRealtime()
@@ -306,9 +312,9 @@ class MainScreenViewModel(application: Application) : AndroidViewModel(applicati
                 val active = uiState.value.settings.activeFocusState ?: break
                 val now = System.currentTimeMillis()
                 val elapsedNow = SystemClock.elapsedRealtime()
-                val rem = FocusEngineHelper.remainingSeconds(active, now, elapsedNow)
-                _focusRemainingSeconds.value = rem
-                if (!active.isPaused && rem <= 0) {
+                val displaySecs = FocusEngineHelper.displaySeconds(active, now, elapsedNow)
+                _focusRemainingSeconds.value = displaySecs
+                if (active.timerStyle != FocusTimerStyle.STOPWATCH && !active.isPaused && displaySecs <= 0) {
                     completeActiveFocusSession(completed = true, nowMillis = now, nowElapsedMillis = elapsedNow)
                     break
                 }
@@ -377,25 +383,38 @@ class MainScreenViewModel(application: Application) : AndroidViewModel(applicati
     }
 
     // --- Focus Timer Engine ---
-    fun startFocusSession(mode: FocusMode, durationMinutes: Int, restrictedPackages: Set<String>) {
-        val mins = durationMinutes.coerceIn(1, 180)
+    fun startFocusSession(
+        mode: FocusMode,
+        timerStyle: FocusTimerStyle = FocusTimerStyle.COUNTDOWN,
+        durationMinutes: Int = 25,
+        subject: String = "",
+        taskName: String = "",
+        restrictedPackages: Set<String> = emptySet()
+    ) {
+        val isStopwatch = timerStyle == FocusTimerStyle.STOPWATCH
+        val mins = if (isStopwatch) 0 else durationMinutes.coerceIn(1, 180)
         val now = System.currentTimeMillis()
         val elapsedNow = SystemClock.elapsedRealtime()
         val state = ActiveFocusState(
             mode = mode,
+            timerStyle = timerStyle,
+            subject = subject.trim(),
+            taskName = taskName.trim(),
             plannedMinutes = mins,
             startedAtMillis = now,
-            endAtMillis = now + mins * 60_000L,
+            endAtMillis = if (isStopwatch) 0L else now + mins * 60_000L,
             startedElapsedMillis = elapsedNow,
-            endElapsedMillis = elapsedNow + mins * 60_000L,
+            endElapsedMillis = if (isStopwatch) 0L else elapsedNow + mins * 60_000L,
             isPaused = false,
-            pausedRemainingSeconds = mins * 60,
+            pausedRemainingSeconds = if (isStopwatch) 0 else mins * 60,
+            accumulatedPausedSeconds = 0,
+            interruptionCount = 0,
             restrictedPackages = if (mode.restrictsApps) restrictedPackages else emptySet()
         )
         _lastCompletedFocus.value = null
         viewModelScope.launch {
             preferences.saveActiveFocusState(state)
-            _focusRemainingSeconds.value = mins * 60
+            _focusRemainingSeconds.value = if (isStopwatch) 0 else mins * 60
         }
     }
 
@@ -404,21 +423,49 @@ class MainScreenViewModel(application: Application) : AndroidViewModel(applicati
         val now = System.currentTimeMillis()
         val elapsedNow = SystemClock.elapsedRealtime()
         val updated = if (current.isPaused) {
-            current.copy(
-                isPaused = false,
-                endAtMillis = now + current.pausedRemainingSeconds * 1_000L,
-                startedElapsedMillis = elapsedNow,
-                endElapsedMillis = elapsedNow + current.pausedRemainingSeconds * 1_000L
-            )
+            if (current.timerStyle == FocusTimerStyle.STOPWATCH) {
+                current.copy(
+                    isPaused = false,
+                    startedAtMillis = now,
+                    startedElapsedMillis = elapsedNow
+                )
+            } else {
+                current.copy(
+                    isPaused = false,
+                    endAtMillis = now + current.pausedRemainingSeconds * 1_000L,
+                    startedElapsedMillis = elapsedNow,
+                    endElapsedMillis = elapsedNow + current.pausedRemainingSeconds * 1_000L
+                )
+            }
         } else {
-            val rem = FocusEngineHelper.remainingSeconds(current, now, elapsedNow)
-            current.copy(
-                isPaused = true,
-                pausedRemainingSeconds = rem
-            )
+            if (current.timerStyle == FocusTimerStyle.STOPWATCH) {
+                val elapsed = FocusEngineHelper.elapsedSeconds(current, now, elapsedNow)
+                current.copy(
+                    isPaused = true,
+                    accumulatedPausedSeconds = elapsed,
+                    interruptionCount = current.interruptionCount + 1
+                )
+            } else {
+                val rem = FocusEngineHelper.remainingSeconds(current, now, elapsedNow)
+                current.copy(
+                    isPaused = true,
+                    pausedRemainingSeconds = rem,
+                    interruptionCount = current.interruptionCount + 1
+                )
+            }
         }
         viewModelScope.launch {
             preferences.saveActiveFocusState(updated)
+        }
+    }
+
+    fun finishFocusStopwatch() {
+        viewModelScope.launch {
+            completeActiveFocusSession(
+                completed = true,
+                nowMillis = System.currentTimeMillis(),
+                nowElapsedMillis = SystemClock.elapsedRealtime()
+            )
         }
     }
 
@@ -456,7 +503,11 @@ class MainScreenViewModel(application: Application) : AndroidViewModel(applicati
                 actualSeconds = slice.actualSeconds,
                 modeName = active.mode.name,
                 completed = completed,
-                estimatedReclaimedSeconds = slice.estimatedReclaimedSeconds
+                estimatedReclaimedSeconds = slice.estimatedReclaimedSeconds,
+                timerStyle = active.timerStyle.name,
+                subject = active.subject,
+                taskName = active.taskName,
+                interruptionCount = active.interruptionCount
             )
             val rowId = dao.insertCompletedFocusSession(entity)
             lastSaved = entity.copy(id = rowId)

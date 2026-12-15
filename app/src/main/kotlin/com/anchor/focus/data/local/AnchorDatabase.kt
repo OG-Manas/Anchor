@@ -15,7 +15,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         InterventionLogEntity::class,
         CompletedFocusSessionEntity::class
     ],
-    version = 4,
+    version = 5,
     exportSchema = true
 )
 abstract class AnchorDatabase : RoomDatabase() {
@@ -141,7 +141,24 @@ abstract class AnchorDatabase : RoomDatabase() {
             }
         }
 
-        val ALL_MIGRATIONS = arrayOf(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
+        val MIGRATION_4_5: Migration = object : Migration(4, 5) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "ALTER TABLE `completed_focus_sessions` ADD COLUMN `timerStyle` TEXT NOT NULL DEFAULT 'COUNTDOWN'"
+                )
+                db.execSQL(
+                    "ALTER TABLE `completed_focus_sessions` ADD COLUMN `subject` TEXT NOT NULL DEFAULT ''"
+                )
+                db.execSQL(
+                    "ALTER TABLE `completed_focus_sessions` ADD COLUMN `taskName` TEXT NOT NULL DEFAULT ''"
+                )
+                db.execSQL(
+                    "ALTER TABLE `completed_focus_sessions` ADD COLUMN `interruptionCount` INTEGER NOT NULL DEFAULT 0"
+                )
+            }
+        }
+
+        val ALL_MIGRATIONS = arrayOf(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
 
         fun getInstance(context: Context): AnchorDatabase {
             return INSTANCE ?: synchronized(this) {

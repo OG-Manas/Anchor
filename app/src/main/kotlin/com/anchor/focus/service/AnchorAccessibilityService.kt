@@ -204,17 +204,24 @@ class AnchorAccessibilityService : AccessibilityService() {
     private fun handleFocusRestriction(pkg: String, settings: AnchorSettings, nowMillis: Long): Boolean {
         val focus = settings.activeFocusState ?: return false
         if (!focus.mode.restrictsApps || focus.isPaused) return false
+        if (!focus.restrictedPackages.contains(pkg)) return false
+        val isStopwatch = focus.timerStyle == FocusTimerStyle.STOPWATCH
         val remainingSecs = FocusEngineHelper.remainingSeconds(focus, nowMillis, SystemClock.elapsedRealtime())
-        if (remainingSecs <= 0 || !focus.restrictedPackages.contains(pkg)) return false
+        if (!isStopwatch && remainingSecs <= 0) return false
 
-        val minsLeft = ((remainingSecs + 59) / 60).coerceAtLeast(1)
+        val timeNote = if (isStopwatch) {
+            "Stopwatch active"
+        } else {
+            val minsLeft = ((remainingSecs + 59) / 60).coerceAtLeast(1)
+            "$minsLeft min remaining"
+        }
         val appName = appRulesByPackage[pkg]?.appName ?: pkg.substringAfterLast('.')
         mainHandler.post {
             if (overlayManager.isShowing()) return@post
             overlayManager.showTimeBoxedPrompt(
                 badgeText = "ANCHOR \u2022 ${focus.mode.title.uppercase()}",
                 headline = "In Focus Mode",
-                subtitle = "$appName is paused during your ${focus.mode.title} session ($minsLeft min remaining).",
+                subtitle = "$appName is paused during your ${focus.mode.title} session ($timeNote).",
                 allowTimeBoxedUnlocks = false,
                 isDarkTheme = isDarkOverlay(settings),
                 onUnlockMinutes = {},

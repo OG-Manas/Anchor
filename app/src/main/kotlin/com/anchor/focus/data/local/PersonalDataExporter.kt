@@ -90,8 +90,12 @@ object PersonalDataExporter {
                         JSONObject().apply {
                             put("dateKey", f.dateKey)
                             put("mode", f.modeName)
+                            put("timerStyle", f.timerStyle)
+                            put("subject", f.subject)
+                            put("taskName", f.taskName)
                             put("plannedMinutes", f.plannedMinutes)
                             put("actualSeconds", f.actualSeconds)
+                            put("interruptionCount", f.interruptionCount)
                             put("completed", f.completed)
                             put("reflection", f.reflection)
                         }

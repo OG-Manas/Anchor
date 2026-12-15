@@ -3,6 +3,8 @@ package com.anchor.focus.ui.main
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -16,6 +18,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -35,13 +38,17 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.anchor.focus.data.local.CompletedFocusSessionEntity
 import com.anchor.focus.service.FocusMode
+import com.anchor.focus.service.FocusSubjects
+import com.anchor.focus.service.FocusTimerStyle
 import com.anchor.focus.ui.design.AnchorCard
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun FocusTab(
     uiState: DashboardUiState,
-    onStartFocus: (FocusMode, Int, Set<String>) -> Unit,
+    onStartFocus: (FocusMode, FocusTimerStyle, Int, String, String, Set<String>) -> Unit,
     onTogglePauseFocus: () -> Unit,
+    onFinishStopwatch: () -> Unit,
     onEndFocusEarly: () -> Unit,
     onSaveReflection: (Long, String) -> Unit,
     onDismissCompletedFocus: () -> Unit
@@ -52,10 +59,15 @@ internal fun FocusTab(
     if (activeFocus != null) {
         ActiveFocusScreen(
             mode = activeFocus.mode,
+            timerStyle = activeFocus.timerStyle,
+            subject = activeFocus.subject,
+            taskName = activeFocus.taskName,
             isPaused = activeFocus.isPaused,
-            remainingSeconds = uiState.focusRemainingSeconds,
+            displaySeconds = uiState.focusRemainingSeconds,
+            interruptionCount = activeFocus.interruptionCount,
             restrictedCount = activeFocus.restrictedPackages.size,
             onTogglePause = onTogglePauseFocus,
+            onFinishStopwatch = onFinishStopwatch,
             onEndSession = onEndFocusEarly
         )
         return
@@ -70,19 +82,28 @@ internal fun FocusTab(
         return
     }
 
+    var selectedStyle by rememberSaveable { mutableStateOf(FocusTimerStyle.COUNTDOWN) }
     var selectedMode by rememberSaveable { mutableStateOf(FocusMode.DEEP_FOCUS) }
     var selectedMinutes by rememberSaveable { mutableStateOf(25) }
+    var selectedSubject by rememberSaveable { mutableStateOf("") }
+    var customSubjectInput by rememberSaveable { mutableStateOf("") }
+    var taskNameInput by rememberSaveable { mutableStateOf("") }
     var showCustomDurationDialog by remember { mutableStateOf(false) }
+    var showCustomSubjectDialog by remember { mutableStateOf(false) }
 
     val availableDistracting = uiState.distractingApps.ifEmpty { uiState.topApps }
     var selectedPackages by remember(availableDistracting.size) {
         mutableStateOf(availableDistracting.map { it.packageName }.toSet())
     }
 
+    val effectiveSubject = customSubjectInput.trim().ifBlank { selectedSubject }
+    val todayProd = uiState.todayProductivity
+    val weeklyProd = uiState.weeklyProductivity
+
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(horizontal = 20.dp, vertical = 20.dp),
-        verticalArrangement = Arrangement.spacedBy(22.dp)
+        verticalArrangement = Arrangement.spacedBy(20.dp)
     ) {
         item(key = "focus_header") {
             Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
@@ -92,10 +113,106 @@ internal fun FocusTab(
                     color = MaterialTheme.colorScheme.onBackground
                 )
                 Text(
-                    text = "Put reclaimed time somewhere meaningful",
+                    text = "Productive timer, study tracking, and intentional focus",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
+            }
+        }
+
+        item(key = "focus_timer_style") {
+            AnchorCard {
+                Column(
+                    modifier = Modifier.padding(18.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Text(
+                        text = "TIMER STYLE",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        FocusTimerStyle.entries.forEach { style ->
+                            val selected = selectedStyle == style
+                            FilterChip(
+                                selected = selected,
+                                onClick = {
+                                    selectedStyle = style
+                                    if (style == FocusTimerStyle.POMODORO) {
+                                        selectedMinutes = 25
+                                    }
+                                },
+                                label = {
+                                    Text(
+                                        text = style.title,
+                                        modifier = Modifier.fillMaxWidth(),
+                                        textAlign = TextAlign.Center
+                                    )
+                                },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .heightIn(min = 44.dp)
+                            )
+                        }
+                    }
+                    Text(
+                        text = selectedStyle.subtitle,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+        }
+
+        item(key = "focus_subject_task") {
+            AnchorCard {
+                Column(
+                    modifier = Modifier.padding(18.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Text(
+                        text = "SUBJECT & TASK",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    FlowRow(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        FocusSubjects.PRESETS.forEach { preset ->
+                            val active = effectiveSubject == preset
+                            FilterChip(
+                                selected = active,
+                                onClick = {
+                                    customSubjectInput = ""
+                                    selectedSubject = if (selectedSubject == preset) "" else preset
+                                },
+                                label = { Text(preset) }
+                            )
+                        }
+                        val hasCustomSubject = customSubjectInput.isNotBlank()
+                        FilterChip(
+                            selected = hasCustomSubject,
+                            onClick = { showCustomSubjectDialog = true },
+                            label = {
+                                Text(if (hasCustomSubject) customSubjectInput.trim() else "+ Custom")
+                            }
+                        )
+                    }
+                    OutlinedTextField(
+                        value = taskNameInput,
+                        onValueChange = { if (it.length <= 60) taskNameInput = it },
+                        label = { Text("Task or topic (optional)") },
+                        placeholder = { Text("e.g., Thermodynamics Ch. 4") },
+                        singleLine = true,
+                        shape = MaterialTheme.shapes.medium,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
             }
         }
 
@@ -158,24 +275,41 @@ internal fun FocusTab(
                     modifier = Modifier.padding(18.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    Text(
-                        text = "DURATION",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    val presets = listOf(15, 25, 45, 60)
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        presets.forEach { mins ->
-                            val selected = selectedMinutes == mins
+                    if (selectedStyle != FocusTimerStyle.STOPWATCH) {
+                        Text(
+                            text = "DURATION",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        val presets = listOf(15, 25, 45, 60)
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            presets.forEach { mins ->
+                                val selected = selectedMinutes == mins
+                                FilterChip(
+                                    selected = selected,
+                                    onClick = { selectedMinutes = mins },
+                                    label = {
+                                        Text(
+                                            text = "${mins}m",
+                                            modifier = Modifier.fillMaxWidth(),
+                                            textAlign = TextAlign.Center
+                                        )
+                                    },
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .heightIn(min = 48.dp)
+                                )
+                            }
+                            val isCustom = selectedMinutes !in presets
                             FilterChip(
-                                selected = selected,
-                                onClick = { selectedMinutes = mins },
+                                selected = isCustom,
+                                onClick = { showCustomDurationDialog = true },
                                 label = {
                                     Text(
-                                        text = "${mins}m",
+                                        text = if (isCustom) "${selectedMinutes}m" else "Custom",
                                         modifier = Modifier.fillMaxWidth(),
                                         textAlign = TextAlign.Center
                                     )
@@ -185,20 +319,16 @@ internal fun FocusTab(
                                     .heightIn(min = 48.dp)
                             )
                         }
-                        val isCustom = selectedMinutes !in presets
-                        FilterChip(
-                            selected = isCustom,
-                            onClick = { showCustomDurationDialog = true },
-                            label = {
-                                Text(
-                                    text = if (isCustom) "${selectedMinutes}m" else "Custom",
-                                    modifier = Modifier.fillMaxWidth(),
-                                    textAlign = TextAlign.Center
-                                )
-                            },
-                            modifier = Modifier
-                                .weight(1f)
-                                .heightIn(min = 48.dp)
+                    } else {
+                        Text(
+                            text = "OPEN-ENDED STOPWATCH",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Text(
+                            text = "Counts upward until you tap Finish & Save. Sessions of 5+ min count toward reclaimed time.",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
 
@@ -230,8 +360,30 @@ internal fun FocusTab(
                         }
                     }
 
+                    val ctaLabel = buildString {
+                        append("Start ")
+                        append(selectedMode.title)
+                        if (effectiveSubject.isNotBlank()) {
+                            append(" \u00B7 ")
+                            append(effectiveSubject)
+                        }
+                        if (selectedStyle == FocusTimerStyle.STOPWATCH) {
+                            append(" (Stopwatch)")
+                        } else {
+                            append(" (${selectedMinutes}m)")
+                        }
+                    }
                     Button(
-                        onClick = { onStartFocus(selectedMode, selectedMinutes, selectedPackages) },
+                        onClick = {
+                            onStartFocus(
+                                selectedMode,
+                                selectedStyle,
+                                selectedMinutes,
+                                effectiveSubject,
+                                taskNameInput.trim(),
+                                selectedPackages
+                            )
+                        },
                         shape = MaterialTheme.shapes.medium,
                         colors = ButtonDefaults.buttonColors(
                             containerColor = MaterialTheme.colorScheme.primary,
@@ -241,7 +393,107 @@ internal fun FocusTab(
                             .fillMaxWidth()
                             .heightIn(min = 52.dp)
                     ) {
-                        Text("Start ${selectedMode.title} (${selectedMinutes}m)")
+                        Text(ctaLabel)
+                    }
+                }
+            }
+        }
+
+        item(key = "productivity_today") {
+            AnchorCard {
+                Column(
+                    modifier = Modifier.padding(18.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Text(
+                        text = "TODAY'S PRODUCTIVITY",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(
+                                text = "${todayProd.completedMinutes} min focused",
+                                style = MaterialTheme.typography.titleLarge,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Text(
+                                text = if (todayProd.plannedMinutes > 0) {
+                                    "Planned: ${todayProd.plannedMinutes} min \u00B7 ${todayProd.completedSessionCount}/${todayProd.sessionCount} sessions"
+                                } else {
+                                    "${todayProd.completedSessionCount}/${todayProd.sessionCount} sessions recorded today"
+                                },
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        val rate = todayProd.completionRatePercent
+                        if (rate != null) {
+                            Text(
+                                text = "${rate}%",
+                                style = MaterialTheme.typography.headlineSmall,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                        }
+                    }
+                    if (todayProd.interruptionCount > 0) {
+                        Text(
+                            text = "Pauses / interruptions today: ${todayProd.interruptionCount}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Text(
+                        text = "Tracked separately from Android screen time so study & offline work are never mixed with phone usage.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+        }
+
+        if (weeklyProd.subjectBreakdowns.isNotEmpty()) {
+            item(key = "study_by_subject") {
+                AnchorCard {
+                    Column(
+                        modifier = Modifier.padding(18.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Text(
+                            text = "7-DAY STUDY BY SUBJECT",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        weeklyProd.subjectBreakdowns.take(6).forEach { entry ->
+                            val mins = (entry.totalSeconds / 60).coerceAtLeast(1)
+                            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Text(
+                                        text = entry.subject,
+                                        style = MaterialTheme.typography.titleSmall,
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                    Text(
+                                        text = "${mins}m (${entry.sessionCount} ${if (entry.sessionCount == 1) "session" else "sessions"})",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                LinearProgressIndicator(
+                                    progress = { (entry.sharePercent / 100f).coerceIn(0.04f, 1f) },
+                                    modifier = Modifier.fillMaxWidth(),
+                                    color = MaterialTheme.colorScheme.primary,
+                                    trackColor = MaterialTheme.colorScheme.surfaceVariant
+                                )
+                            }
+                        }
                     }
                 }
             }
@@ -257,9 +509,24 @@ internal fun FocusTab(
                     )
                     AnchorCard {
                         Column(modifier = Modifier.padding(vertical = 6.dp)) {
-                            val recent = uiState.focusHistory.take(6)
+                            val recent = uiState.focusHistory.take(8)
                             recent.forEachIndexed { idx, session ->
                                 val mins = (session.actualSeconds / 60).coerceAtLeast(1)
+                                val modeTitle = FocusMode.entries.firstOrNull { it.name == session.modeName }?.title
+                                    ?: session.modeName
+                                val titleLine = buildString {
+                                    if (session.subject.isNotBlank()) {
+                                        append(session.subject)
+                                        append(" \u2022 ")
+                                    }
+                                    append(modeTitle)
+                                }
+                                val subtitleParts = buildList {
+                                    add(session.dateKey)
+                                    if (session.taskName.isNotBlank()) add(session.taskName)
+                                    if (session.interruptionCount > 0) add("${session.interruptionCount} pauses")
+                                    if (session.reflection.isNotBlank()) add(session.reflection)
+                                }
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
@@ -269,17 +536,12 @@ internal fun FocusTab(
                                 ) {
                                     Column(modifier = Modifier.weight(1f)) {
                                         Text(
-                                            text = FocusMode.entries.firstOrNull { it.name == session.modeName }?.title
-                                                ?: session.modeName,
+                                            text = titleLine,
                                             style = MaterialTheme.typography.titleMedium,
                                             color = MaterialTheme.colorScheme.onSurface
                                         )
                                         Text(
-                                            text = if (session.reflection.isNotBlank()) {
-                                                "${session.dateKey} \u2022 ${session.reflection}"
-                                            } else {
-                                                session.dateKey
-                                            },
+                                            text = subtitleParts.joinToString(" \u2022 "),
                                             style = MaterialTheme.typography.bodyMedium,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant
                                         )
@@ -339,19 +601,60 @@ internal fun FocusTab(
             }
         )
     }
+
+    if (showCustomSubjectDialog) {
+        var subjectInput by remember { mutableStateOf(customSubjectInput) }
+        AlertDialog(
+            onDismissRequest = { showCustomSubjectDialog = false },
+            containerColor = MaterialTheme.colorScheme.surface,
+            title = { Text("Custom Subject") },
+            text = {
+                OutlinedTextField(
+                    value = subjectInput,
+                    onValueChange = { if (it.length <= 30) subjectInput = it },
+                    label = { Text("Subject name") },
+                    placeholder = { Text("e.g., Economics, History, Guitar") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        customSubjectInput = subjectInput.trim()
+                        if (customSubjectInput.isNotBlank()) selectedSubject = ""
+                        showCustomSubjectDialog = false
+                    },
+                    enabled = subjectInput.trim().isNotEmpty()
+                ) {
+                    Text("Save")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showCustomSubjectDialog = false }) {
+                    Text("Cancel")
+                }
+            }
+        )
+    }
 }
 
 @Composable
 private fun ActiveFocusScreen(
     mode: FocusMode,
+    timerStyle: FocusTimerStyle,
+    subject: String,
+    taskName: String,
     isPaused: Boolean,
-    remainingSeconds: Int,
+    displaySeconds: Int,
+    interruptionCount: Int,
     restrictedCount: Int,
     onTogglePause: () -> Unit,
+    onFinishStopwatch: () -> Unit,
     onEndSession: () -> Unit
 ) {
-    val mins = remainingSeconds / 60
-    val secs = remainingSeconds % 60
+    val mins = displaySeconds / 60
+    val secs = displaySeconds % 60
     val clockText = "${mins.toString().padStart(2, '0')}:${secs.toString().padStart(2, '0')}"
 
     Column(
@@ -362,24 +665,40 @@ private fun ActiveFocusScreen(
         verticalArrangement = Arrangement.Center
     ) {
         Text(
-            text = mode.title.uppercase(),
+            text = "${mode.title.uppercase()} \u2022 ${timerStyle.title.uppercase()}",
             style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.primary
         )
+        if (subject.isNotBlank() || taskName.isNotBlank()) {
+            val label = listOf(subject, taskName).filter { it.isNotBlank() }.joinToString(" \u2022 ")
+            Text(
+                text = label,
+                style = MaterialTheme.typography.titleMedium,
+                color = MaterialTheme.colorScheme.onSurface,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.padding(top = 6.dp)
+            )
+        }
         Text(
             text = clockText,
             style = MaterialTheme.typography.displayLarge,
             color = MaterialTheme.colorScheme.onBackground,
             modifier = Modifier.padding(vertical = 18.dp)
         )
+        val statusText = buildString {
+            append(
+                when {
+                    isPaused -> "Session paused"
+                    mode.restrictsApps && restrictedCount > 0 -> "$restrictedCount distracting apps paused"
+                    else -> mode.subtitle
+                }
+            )
+            if (interruptionCount > 0) {
+                append(" \u00B7 $interruptionCount ${if (interruptionCount == 1) "pause" else "pauses"}")
+            }
+        }
         Text(
-            text = if (isPaused) {
-                "Session paused"
-            } else if (mode.restrictsApps && restrictedCount > 0) {
-                "$restrictedCount distracting apps paused"
-            } else {
-                mode.subtitle
-            },
+            text = statusText,
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             textAlign = TextAlign.Center,
@@ -390,27 +709,60 @@ private fun ActiveFocusScreen(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            OutlinedButton(
-                onClick = onEndSession,
-                shape = MaterialTheme.shapes.medium,
-                modifier = Modifier
-                    .weight(1f)
-                    .heightIn(min = 50.dp)
-            ) {
-                Text("End Session")
+            if (timerStyle == FocusTimerStyle.STOPWATCH) {
+                OutlinedButton(
+                    onClick = onEndSession,
+                    shape = MaterialTheme.shapes.medium,
+                    modifier = Modifier
+                        .weight(1f)
+                        .heightIn(min = 50.dp)
+                ) {
+                    Text("End Early")
+                }
+                Button(
+                    onClick = onFinishStopwatch,
+                    shape = MaterialTheme.shapes.medium,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.primary,
+                        contentColor = MaterialTheme.colorScheme.onPrimary
+                    ),
+                    modifier = Modifier
+                        .weight(1f)
+                        .heightIn(min = 50.dp)
+                ) {
+                    Text("Finish & Save")
+                }
+            } else {
+                OutlinedButton(
+                    onClick = onEndSession,
+                    shape = MaterialTheme.shapes.medium,
+                    modifier = Modifier
+                        .weight(1f)
+                        .heightIn(min = 50.dp)
+                ) {
+                    Text("End Session")
+                }
+                Button(
+                    onClick = onTogglePause,
+                    shape = MaterialTheme.shapes.medium,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.primary,
+                        contentColor = MaterialTheme.colorScheme.onPrimary
+                    ),
+                    modifier = Modifier
+                        .weight(1f)
+                        .heightIn(min = 50.dp)
+                ) {
+                    Text(if (isPaused) "Resume" else "Pause")
+                }
             }
-            Button(
+        }
+        if (timerStyle == FocusTimerStyle.STOPWATCH) {
+            TextButton(
                 onClick = onTogglePause,
-                shape = MaterialTheme.shapes.medium,
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = MaterialTheme.colorScheme.primary,
-                    contentColor = MaterialTheme.colorScheme.onPrimary
-                ),
-                modifier = Modifier
-                    .weight(1f)
-                    .heightIn(min = 50.dp)
+                modifier = Modifier.padding(top = 8.dp)
             ) {
-                Text(if (isPaused) "Resume" else "Pause")
+                Text(if (isPaused) "Resume Stopwatch" else "Pause Stopwatch")
             }
         }
     }
@@ -425,6 +777,8 @@ private fun FocusCompleteScreen(
     var reflection by remember { mutableStateOf("") }
     val actualMins = (session.actualSeconds / 60).coerceAtLeast(1)
     val reclaimedMins = session.estimatedReclaimedSeconds / 60
+    val modeTitle = FocusMode.entries.firstOrNull { it.name == session.modeName }?.title ?: session.modeName
+    val subjectLabel = listOf(session.subject, session.taskName).filter { it.isNotBlank() }.joinToString(" \u2022 ")
 
     Column(
         modifier = Modifier
@@ -443,10 +797,23 @@ private fun FocusCompleteScreen(
                     style = MaterialTheme.typography.headlineMedium,
                     color = MaterialTheme.colorScheme.onSurface
                 )
+                if (subjectLabel.isNotBlank()) {
+                    Text(
+                        text = subjectLabel,
+                        style = MaterialTheme.typography.titleMedium,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                }
                 Text(
-                    text = "Completed $actualMins min in ${
-                        FocusMode.entries.firstOrNull { it.name == session.modeName }?.title ?: session.modeName
-                    }." + if (reclaimedMins > 0) " +${reclaimedMins}m counted toward today's reclaimed time." else "",
+                    text = buildString {
+                        append("Completed $actualMins min in $modeTitle.")
+                        if (session.interruptionCount > 0) {
+                            append(" ${session.interruptionCount} ${if (session.interruptionCount == 1) "pause" else "pauses"}.")
+                        }
+                        if (reclaimedMins > 0) {
+                            append(" +${reclaimedMins}m counted toward today's reclaimed time.")
+                        }
+                    },
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -454,8 +821,9 @@ private fun FocusCompleteScreen(
                 OutlinedTextField(
                     value = reflection,
                     onValueChange = { reflection = it },
-                    label = { Text("Optional reflection (what did you work on?)") },
-                    singleLine = true,
+                    label = { Text("Study notes or reflection (optional)") },
+                    singleLine = false,
+                    maxLines = 3,
                     shape = MaterialTheme.shapes.medium,
                     modifier = Modifier.fillMaxWidth()
                 )

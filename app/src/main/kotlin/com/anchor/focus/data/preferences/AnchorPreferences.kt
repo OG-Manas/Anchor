@@ -13,6 +13,7 @@ import com.anchor.focus.core.security.PinSecurityManager
 import com.anchor.focus.core.security.PinThrottlePolicy
 import com.anchor.focus.data.reclaim.ReclaimCalculator
 import com.anchor.focus.service.FocusMode
+import com.anchor.focus.service.FocusTimerStyle
 import com.anchor.focus.ui.theme.ThemeMode
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
@@ -25,6 +26,9 @@ private val Context.anchorDataStore: DataStore<Preferences> by preferencesDataSt
 
 data class ActiveFocusState(
     val mode: FocusMode,
+    val timerStyle: FocusTimerStyle = FocusTimerStyle.COUNTDOWN,
+    val subject: String = "",
+    val taskName: String = "",
     val plannedMinutes: Int,
     val startedAtMillis: Long,
     val endAtMillis: Long,
@@ -32,6 +36,8 @@ data class ActiveFocusState(
     val endElapsedMillis: Long = 0L,
     val isPaused: Boolean = false,
     val pausedRemainingSeconds: Int = 0,
+    val accumulatedPausedSeconds: Int = 0,
+    val interruptionCount: Int = 0,
     val restrictedPackages: Set<String> = emptySet()
 )
 
@@ -344,6 +350,8 @@ class AnchorPreferences(private val context: Context) {
         return try {
             val obj = JSONObject(rawJson)
             val mode = FocusMode.entries.firstOrNull { it.name == obj.optString("mode") } ?: FocusMode.DEEP_FOCUS
+            val timerStyle = FocusTimerStyle.entries.firstOrNull { it.name == obj.optString("timerStyle") }
+                ?: FocusTimerStyle.COUNTDOWN
             val pkgsArr = obj.optJSONArray("restrictedPackages")
             val pkgs = LinkedHashSet<String>()
             if (pkgsArr != null) {
@@ -353,6 +361,9 @@ class AnchorPreferences(private val context: Context) {
             }
             ActiveFocusState(
                 mode = mode,
+                timerStyle = timerStyle,
+                subject = obj.optString("subject", ""),
+                taskName = obj.optString("taskName", ""),
                 plannedMinutes = obj.optInt("plannedMinutes", 25),
                 startedAtMillis = obj.optLong("startedAtMillis", 0L),
                 endAtMillis = obj.optLong("endAtMillis", 0L),
@@ -360,6 +371,8 @@ class AnchorPreferences(private val context: Context) {
                 endElapsedMillis = obj.optLong("endElapsedMillis", 0L),
                 isPaused = obj.optBoolean("isPaused", false),
                 pausedRemainingSeconds = obj.optInt("pausedRemainingSeconds", 0),
+                accumulatedPausedSeconds = obj.optInt("accumulatedPausedSeconds", 0),
+                interruptionCount = obj.optInt("interruptionCount", 0),
                 restrictedPackages = pkgs
             )
         } catch (_: Exception) {
@@ -372,6 +385,9 @@ class AnchorPreferences(private val context: Context) {
         state.restrictedPackages.forEach { arr.put(it) }
         return JSONObject().apply {
             put("mode", state.mode.name)
+            put("timerStyle", state.timerStyle.name)
+            put("subject", state.subject)
+            put("taskName", state.taskName)
             put("plannedMinutes", state.plannedMinutes)
             put("startedAtMillis", state.startedAtMillis)
             put("endAtMillis", state.endAtMillis)
@@ -379,6 +395,8 @@ class AnchorPreferences(private val context: Context) {
             put("endElapsedMillis", state.endElapsedMillis)
             put("isPaused", state.isPaused)
             put("pausedRemainingSeconds", state.pausedRemainingSeconds)
+            put("accumulatedPausedSeconds", state.accumulatedPausedSeconds)
+            put("interruptionCount", state.interruptionCount)
             put("restrictedPackages", arr)
         }.toString()
     }

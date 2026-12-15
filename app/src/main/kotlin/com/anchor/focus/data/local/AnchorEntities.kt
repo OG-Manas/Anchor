@@ -87,5 +87,9 @@ data class CompletedFocusSessionEntity(
     val modeName: String, // "DEEP_FOCUS", "STUDY", "REST", "CUSTOM"
     val completed: Boolean,
     val reflection: String = "",
-    val estimatedReclaimedSeconds: Int = 0
+    val estimatedReclaimedSeconds: Int = 0,
+    val timerStyle: String = "COUNTDOWN", // "COUNTDOWN", "POMODORO", "STOPWATCH"
+    val subject: String = "",
+    val taskName: String = "",
+    val interruptionCount: Int = 0
 )

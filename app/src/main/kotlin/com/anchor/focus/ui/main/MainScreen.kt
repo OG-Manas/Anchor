@@ -49,6 +49,7 @@ import com.anchor.focus.data.preferences.AnchorSettings
 import com.anchor.focus.data.reclaim.ReclaimCalculator
 import com.anchor.focus.data.usage.AppUsageSummary
 import com.anchor.focus.service.FocusMode
+import com.anchor.focus.service.FocusTimerStyle
 import com.anchor.focus.service.LiveMonitorState
 import com.anchor.focus.ui.design.AnchorBottomNavigation
 import com.anchor.focus.ui.design.AnchorNavigationItem
@@ -131,6 +132,7 @@ fun MainScreen(
         onResetCircuit = viewModel::resetCircuitBreaker,
         onStartFocus = viewModel::startFocusSession,
         onTogglePauseFocus = viewModel::togglePauseFocusSession,
+        onFinishStopwatch = viewModel::finishFocusStopwatch,
         onEndFocusEarly = viewModel::endFocusSessionEarly,
         onSaveReflection = viewModel::saveFocusReflection,
         onDismissCompletedFocus = viewModel::dismissCompletedFocus,
@@ -270,8 +272,9 @@ internal fun MainScreenContent(
     onEditAppRule: (AppUsageSummary) -> Unit,
     onOpenAddApp: () -> Unit,
     onResetCircuit: () -> Unit,
-    onStartFocus: (FocusMode, Int, Set<String>) -> Unit,
+    onStartFocus: (FocusMode, FocusTimerStyle, Int, String, String, Set<String>) -> Unit,
     onTogglePauseFocus: () -> Unit,
+    onFinishStopwatch: () -> Unit,
     onEndFocusEarly: () -> Unit,
     onSaveReflection: (Long, String) -> Unit,
     onDismissCompletedFocus: () -> Unit,
@@ -352,6 +355,7 @@ internal fun MainScreenContent(
                         uiState = uiState,
                         onStartFocus = onStartFocus,
                         onTogglePauseFocus = onTogglePauseFocus,
+                        onFinishStopwatch = onFinishStopwatch,
                         onEndFocusEarly = onEndFocusEarly,
                         onSaveReflection = onSaveReflection,
                         onDismissCompletedFocus = onDismissCompletedFocus
@@ -452,8 +456,9 @@ private fun PreviewHost() {
         onEditAppRule = {},
         onOpenAddApp = {},
         onResetCircuit = {},
-        onStartFocus = { _, _, _ -> },
+        onStartFocus = { _, _, _, _, _, _ -> },
         onTogglePauseFocus = {},
+        onFinishStopwatch = {},
         onEndFocusEarly = {},
         onSaveReflection = { _, _ -> },
         onDismissCompletedFocus = {},

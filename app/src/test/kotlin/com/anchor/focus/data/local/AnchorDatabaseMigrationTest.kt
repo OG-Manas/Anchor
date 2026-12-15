@@ -44,6 +44,7 @@ class AnchorDatabaseMigrationTest {
             AnchorDatabase.MIGRATION_1_2.migrate(db)
             AnchorDatabase.MIGRATION_2_3.migrate(db)
             AnchorDatabase.MIGRATION_3_4.migrate(db)
+            AnchorDatabase.MIGRATION_4_5.migrate(db)
 
             // Verify existing data survived intact
             assertEquals(1, db.scalarInt("SELECT COUNT(*) FROM app_rules WHERE packageName = 'com.instagram.android'"))
@@ -189,6 +190,30 @@ class AnchorDatabaseMigrationTest {
         db.execSQL("CREATE INDEX IF NOT EXISTS `index_intervention_logs_timestampMillis` ON `intervention_logs` (`timestampMillis`)")
         db.execSQL("CREATE INDEX IF NOT EXISTS `index_intervention_logs_packageName` ON `intervention_logs` (`packageName`)")
         db.execSQL("CREATE TABLE IF NOT EXISTS `completed_focus_sessions` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `dateKey` TEXT NOT NULL, `startMillis` INTEGER NOT NULL, `endMillis` INTEGER NOT NULL, `plannedMinutes` INTEGER NOT NULL, `actualSeconds` INTEGER NOT NULL, `modeName` TEXT NOT NULL, `completed` INTEGER NOT NULL, `reflection` TEXT NOT NULL, `estimatedReclaimedSeconds` INTEGER NOT NULL)")
+    }
+
+    @Test
+    fun `migration 4 to 5 preserves existing focus sessions with default productivity metadata`() {
+        createMemorySqliteDb().use { db ->
+            applySchemaV4Ddl(db)
+            db.execSQL(
+                "INSERT INTO `completed_focus_sessions` VALUES (1, '2026-12-14', 1000, 1501000, 25, 1500, 'DEEP_FOCUS', 1, 'Finished draft', 1500)"
+            )
+
+            AnchorDatabase.MIGRATION_4_5.migrate(db)
+
+            assertEquals("COUNTDOWN", db.queryStrings("SELECT timerStyle FROM completed_focus_sessions WHERE id = 1").single())
+            assertEquals("", db.queryStrings("SELECT subject FROM completed_focus_sessions WHERE id = 1").single())
+            assertEquals("", db.queryStrings("SELECT taskName FROM completed_focus_sessions WHERE id = 1").single())
+            assertEquals(0, db.scalarInt("SELECT interruptionCount FROM completed_focus_sessions WHERE id = 1"))
+
+            // New v5 row with subject, taskName, timerStyle, and interruptionCount inserts cleanly
+            db.execSQL(
+                "INSERT INTO `completed_focus_sessions` (`dateKey`, `startMillis`, `endMillis`, `plannedMinutes`, `actualSeconds`, `modeName`, `completed`, `reflection`, `estimatedReclaimedSeconds`, `timerStyle`, `subject`, `taskName`, `interruptionCount`) VALUES ('2026-12-15', 2000, 2702000, 0, 2700, 'STUDY', 1, 'Solved 12 problems', 2700, 'STOPWATCH', 'Physics', 'Thermodynamics', 2)"
+            )
+            assertEquals("Physics", db.queryStrings("SELECT subject FROM completed_focus_sessions WHERE timerStyle = 'STOPWATCH'").single())
+            assertEquals(2, db.scalarInt("SELECT interruptionCount FROM completed_focus_sessions WHERE timerStyle = 'STOPWATCH'"))
+        }
     }
 
     private fun createMemorySqliteDb(): JdbcSupportDb {
