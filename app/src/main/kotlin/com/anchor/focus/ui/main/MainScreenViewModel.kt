@@ -575,6 +575,9 @@ class MainScreenViewModel(application: Application) : AndroidViewModel(applicati
     fun resetCircuitBreaker() {
         SafetyGuard.resetCircuitBreaker(app)
         _circuitTripped.value = false
+        viewModelScope.launch {
+            preferences.appendProtectionAudit("CIRCUIT_BREAKER_RESET", "Safety breaker manually cleared")
+        }
     }
 
     fun pauseProtectionForMinutes(minutes: Int) {
@@ -584,12 +587,14 @@ class MainScreenViewModel(application: Application) : AndroidViewModel(applicati
         }
         viewModelScope.launch {
             preferences.triggerEmergencyPause(minutes * 60_000L)
+            preferences.appendProtectionAudit("PROTECTION_PAUSED", "Paused for $minutes min")
         }
     }
 
     fun resumeProtectionNow() {
         viewModelScope.launch {
             preferences.clearEmergencyPause()
+            preferences.appendProtectionAudit("PROTECTION_RESUMED", "Protection resumed manually")
         }
     }
 
@@ -691,7 +696,13 @@ class MainScreenViewModel(application: Application) : AndroidViewModel(applicati
             requestPinFor(ProtectedAction.DisableStrictMode)
             return
         }
-        viewModelScope.launch { preferences.setStrictMode(enabled) }
+        viewModelScope.launch {
+            preferences.setStrictMode(enabled)
+            preferences.appendProtectionAudit(
+                if (enabled) "STRICT_MODE_ENABLED" else "STRICT_MODE_DISABLED",
+                if (enabled) "Strict Mode enabled" else "Strict Mode disabled"
+            )
+        }
     }
 
     fun requestPinSetupOrUpdate() {
@@ -717,6 +728,12 @@ class MainScreenViewModel(application: Application) : AndroidViewModel(applicati
         viewModelScope.launch {
             val (valid, throttle) = preferences.verifyPinWithThrottle(pin)
             if (!valid) {
+                if (throttle.isLocked) {
+                    preferences.appendProtectionAudit(
+                        "PIN_LOCKOUT",
+                        "Cooldown triggered (${throttle.remainingSeconds}s) after ${throttle.failedAttempts} failed attempts"
+                    )
+                }
                 _pinVerifyError.value = if (throttle.isLocked) {
                     "Too many wrong attempts. Try again in ${throttle.remainingSeconds}s."
                 } else {
@@ -729,13 +746,25 @@ class MainScreenViewModel(application: Application) : AndroidViewModel(applicati
             _pinVerifyError.value = null
 
             when (action) {
-                ProtectedAction.DisableStrictMode -> preferences.setStrictMode(false)
+                ProtectedAction.DisableStrictMode -> {
+                    preferences.setStrictMode(false)
+                    preferences.appendProtectionAudit("STRICT_MODE_DISABLED", "Disabled via PIN verification")
+                }
                 ProtectedAction.DisableMasterProtection -> applyMasterProtection(false)
-                ProtectedAction.DisableBePresent -> preferences.setBePresentEnabled(false)
-                ProtectedAction.DisableNoScroll -> preferences.setNoScrollEnabled(false)
+                ProtectedAction.DisableBePresent -> {
+                    preferences.setBePresentEnabled(false)
+                    preferences.appendProtectionAudit("BE_PRESENT_DISABLED", "Disabled via PIN verification")
+                }
+                ProtectedAction.DisableNoScroll -> {
+                    preferences.setNoScrollEnabled(false)
+                    preferences.appendProtectionAudit("NO_SCROLL_DISABLED", "Disabled via PIN verification")
+                }
                 ProtectedAction.DisableWholeTikTok -> preferences.setBlockWholeTikTokEnabled(false)
                 ProtectedAction.UpdatePin -> _showPinSetup.value = true
-                is ProtectedAction.PauseProtection -> preferences.triggerEmergencyPause(action.minutes * 60_000L)
+                is ProtectedAction.PauseProtection -> {
+                    preferences.triggerEmergencyPause(action.minutes * 60_000L)
+                    preferences.appendProtectionAudit("PROTECTION_PAUSED", "Paused for ${action.minutes}m via PIN")
+                }
                 is ProtectedAction.ChangeShortFormLimit -> preferences.setShortFormDailyLimitMinutes(action.minutes)
                 is ProtectedAction.RelaxAppRule -> applyAppRuleConfig(action.app, action.targetMode, action.dailyLimitMinutes)
             }

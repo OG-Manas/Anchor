@@ -139,6 +139,21 @@ object PersonalDataExporter {
                 put("unlockedBadges", gamification.unlockedBadgeCount)
             }
         )
+
+        root.put(
+            "protectionAuditHistory",
+            JSONArray().apply {
+                settings.protectionAuditLog.forEach { entry ->
+                    put(
+                        JSONObject().apply {
+                            put("timestampMillis", entry.timestampMillis)
+                            put("event", entry.event)
+                            put("detail", entry.detail)
+                        }
+                    )
+                }
+            }
+        )
         return root.toString(2)
     }
 }

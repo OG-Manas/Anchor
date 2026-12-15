@@ -11,6 +11,8 @@ import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.anchor.focus.core.security.PinSecurityManager
 import com.anchor.focus.core.security.PinThrottlePolicy
+import com.anchor.focus.core.security.ProtectionAuditEntry
+import com.anchor.focus.core.security.ProtectionAuditLog
 import com.anchor.focus.data.reclaim.ReclaimCalculator
 import com.anchor.focus.service.FocusMode
 import com.anchor.focus.service.FocusTimerStyle
@@ -64,7 +66,8 @@ data class AnchorSettings(
     val nodeInspectorEnabled: Boolean = false,
     val emergencyPauseUntilMillis: Long = 0L,
     val timeBoxUnlocks: Map<String, Long> = emptyMap(),
-    val activeFocusState: ActiveFocusState? = null
+    val activeFocusState: ActiveFocusState? = null,
+    val protectionAuditLog: List<ProtectionAuditEntry> = emptyList()
 ) {
     val shortFormRemainingSeconds: Int
         get() = ((shortFormDailyLimitMinutes * 60) - shortFormUsedSecondsToday).coerceAtLeast(0)
@@ -105,6 +108,7 @@ class AnchorPreferences(private val context: Context) {
         val EMERGENCY_PAUSE_UNTIL = longPreferencesKey("emergency_pause_until")
         val TIME_BOX_UNLOCKS_JSON = stringPreferencesKey("time_box_unlocks_json")
         val ACTIVE_FOCUS_JSON = stringPreferencesKey("active_focus_json")
+        val PROTECTION_AUDIT_JSON = stringPreferencesKey("protection_audit_json")
     }
 
     val settingsFlow: Flow<AnchorSettings> = context.anchorDataStore.data.map { prefs ->
@@ -150,7 +154,8 @@ class AnchorPreferences(private val context: Context) {
             nodeInspectorEnabled = prefs[Keys.NODE_INSPECTOR_ENABLED] ?: false,
             emergencyPauseUntilMillis = prefs[Keys.EMERGENCY_PAUSE_UNTIL] ?: 0L,
             timeBoxUnlocks = parseUnlocksMap(prefs[Keys.TIME_BOX_UNLOCKS_JSON]),
-            activeFocusState = parseFocusState(prefs[Keys.ACTIVE_FOCUS_JSON])
+            activeFocusState = parseFocusState(prefs[Keys.ACTIVE_FOCUS_JSON]),
+            protectionAuditLog = ProtectionAuditLog.parseJson(prefs[Keys.PROTECTION_AUDIT_JSON])
         )
     }
 
@@ -314,6 +319,18 @@ class AnchorPreferences(private val context: Context) {
 
     suspend fun clearEmergencyPause() {
         context.anchorDataStore.edit { it[Keys.EMERGENCY_PAUSE_UNTIL] = 0L }
+    }
+
+    suspend fun appendProtectionAudit(
+        event: String,
+        detail: String,
+        timestampMillis: Long = System.currentTimeMillis()
+    ) {
+        context.anchorDataStore.edit { prefs ->
+            val current = ProtectionAuditLog.parseJson(prefs[Keys.PROTECTION_AUDIT_JSON])
+            val updated = ProtectionAuditLog.append(current, event, detail, timestampMillis)
+            prefs[Keys.PROTECTION_AUDIT_JSON] = ProtectionAuditLog.encodeJson(updated)
+        }
     }
 
     suspend fun resetAllPreferences() {

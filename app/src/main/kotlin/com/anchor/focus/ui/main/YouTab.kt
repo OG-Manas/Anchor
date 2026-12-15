@@ -642,6 +642,45 @@ internal fun YouTab(
                                     style = MaterialTheme.typography.bodyMedium,
                                     color = MaterialTheme.colorScheme.primary
                                 )
+                                if (monitor.watchlistInspectionsWithoutMatch > 0) {
+                                    Text(
+                                        text = "Watchlist inspections without match: ${monitor.watchlistInspectionsWithoutMatch}",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                if (monitor.lastServiceRecoveredMillis > 0L) {
+                                    Text(
+                                        text = "Boot/update service recovery active",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                if (uiState.settings.protectionAuditLog.isNotEmpty()) {
+                                    HorizontalDivider(
+                                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)
+                                    )
+                                    Text(
+                                        text = "PROTECTION AUDIT HISTORY (TAMPER-EVIDENT)",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                    uiState.settings.protectionAuditLog.take(6).forEach { entry ->
+                                        val timeText = java.time.Instant.ofEpochMilli(entry.timestampMillis)
+                                            .atZone(java.time.ZoneId.systemDefault())
+                                            .format(java.time.format.DateTimeFormatter.ofPattern("MMM d, HH:mm"))
+                                        Text(
+                                            text = "$timeText \u2022 ${entry.detail.ifBlank { entry.event }}",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                    Text(
+                                        text = "Strict Mode is a casual deterrent, not OS-level tamper-proof security.",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
                                 Text(
                                     text = "Usage Sync: ${if (monitor.lastUsageSyncTimestampMillis > 0L) "Fresh (${monitor.eventsProcessedCount} window events)" else "Waiting for sync"}",
                                     style = MaterialTheme.typography.bodyMedium,

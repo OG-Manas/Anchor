@@ -7,6 +7,7 @@ import kotlinx.coroutines.flow.asStateFlow
 enum class DetectorConfidence(val label: String) {
     CONFIRMED("Confirmed (feed detected)"),
     WHOLE_APP_ONLY("Whole-app scope"),
+    UNCERTAIN("Uncertain (watchlist inspected, no feed matched)"),
     IDLE("Waiting for feed activity"),
     UNAVAILABLE("Accessibility inactive")
 }
@@ -22,14 +23,17 @@ data class LiveMonitorState(
     val lastDetectorMatchTimestampMillis: Long = 0L,
     val lastDetectorMatchLabel: String? = null,
     val lastDetectorWasWholeApp: Boolean = false,
+    val watchlistInspectionsWithoutMatch: Int = 0,
+    val lastServiceRecoveredMillis: Long = 0L,
     val lastUsageSyncTimestampMillis: Long = 0L
 ) {
     val detectorConfidence: DetectorConfidence
         get() = when {
             !accessibilityConnected -> DetectorConfidence.UNAVAILABLE
-            lastDetectorMatchTimestampMillis <= 0L -> DetectorConfidence.IDLE
-            lastDetectorWasWholeApp -> DetectorConfidence.WHOLE_APP_ONLY
-            else -> DetectorConfidence.CONFIRMED
+            lastDetectorWasWholeApp && lastDetectorMatchTimestampMillis > 0L -> DetectorConfidence.WHOLE_APP_ONLY
+            lastDetectorMatchTimestampMillis > 0L && watchlistInspectionsWithoutMatch < 15 -> DetectorConfidence.CONFIRMED
+            watchlistInspectionsWithoutMatch >= 10 -> DetectorConfidence.UNCERTAIN
+            else -> DetectorConfidence.IDLE
         }
 }
 
@@ -58,8 +62,20 @@ object MonitorStateHolder {
         _state.value = _state.value.copy(
             lastDetectorMatchTimestampMillis = System.currentTimeMillis(),
             lastDetectorMatchLabel = label,
-            lastDetectorWasWholeApp = isWholeApp
+            lastDetectorWasWholeApp = isWholeApp,
+            watchlistInspectionsWithoutMatch = 0
         )
+    }
+
+    fun onWatchlistInspectionMissed() {
+        val current = _state.value
+        _state.value = current.copy(
+            watchlistInspectionsWithoutMatch = (current.watchlistInspectionsWithoutMatch + 1).coerceAtMost(999)
+        )
+    }
+
+    fun onServiceRecovered(timestampMillis: Long = System.currentTimeMillis()) {
+        _state.value = _state.value.copy(lastServiceRecoveredMillis = timestampMillis)
     }
 
     fun onUsageSynced(timestampMillis: Long = System.currentTimeMillis()) {

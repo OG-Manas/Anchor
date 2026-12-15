@@ -209,6 +209,8 @@ class AnchorAccessibilityService : AccessibilityService() {
                 currentShortFormLabel = label
                 MonitorStateHolder.onDetectorMatched(label, isWholeApp = currentlyInWholeAppShortForm)
                 evaluateAndHandleNoScroll(pkg, label, settings, now)
+            } else if (root != null) {
+                MonitorStateHolder.onWatchlistInspectionMissed()
             }
         }
     }
