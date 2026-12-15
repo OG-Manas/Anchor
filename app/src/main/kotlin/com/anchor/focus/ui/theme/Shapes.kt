@@ -2,6 +2,7 @@ package com.anchor.focus.ui.theme
 
 import androidx.compose.foundation.shape.CornerBasedShape
 import androidx.compose.foundation.shape.CornerSize
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Shapes
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Outline
@@ -76,3 +77,5 @@ val AnchorShapes = Shapes(
     large = G2RoundedCornerShape(22.dp, smoothing = 0.6f),
     extraLarge = G2RoundedCornerShape(28.dp, smoothing = 0.6f)
 )
+
+val AnchorPillShape = RoundedCornerShape(999.dp)

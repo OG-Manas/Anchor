@@ -333,7 +333,7 @@ internal fun HomeTab(
             }
         }
 
-        // 4. Streak & Reward Summary
+        // 4. Streak & Reward Summary + 7-Day Sparkline
         item(key = "streak_reward_summary", contentType = "momentum_card") {
             val g = uiState.gamification
             val completedChallenges = g.challenges.count { it.completed }
@@ -380,6 +380,16 @@ internal fun HomeTab(
                         )
                     }
                 }
+            }
+        }
+
+        // 4b. 7-Day Trend Sparkline
+        if (uiState.weeklyStats.any { it.hasTrackedUsage }) {
+            item(key = "weekly_sparkline", contentType = "sparkline") {
+                WeeklySparklineCard(
+                    weeklyStats = uiState.weeklyStats,
+                    onClick = onOpenMeTab
+                )
             }
         }
 

@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -117,6 +118,11 @@ internal fun ReclaimedTimeOrbCard(
     val reclaimedSeconds = overview.estimatedReclaimedSeconds
     val reclaimedMinutes = (reclaimedSeconds ?: 0) / 60
     val hasReliableEstimate = reclaimedSeconds != null && reclaimedSeconds > 0
+    val animatedMinutes by androidx.compose.animation.core.animateIntAsState(
+        targetValue = if (hasReliableEstimate) reclaimedMinutes else 0,
+        animationSpec = tween(durationMillis = 500, easing = FastOutSlowInEasing),
+        label = "reclaimMinutesCountUp"
+    )
     val targetProgress = if (hasReliableEstimate) overview.reclaimGoalProgress else 0f
     val animatedProgress by animateFloatAsState(
         targetValue = targetProgress,
@@ -190,7 +196,7 @@ internal fun ReclaimedTimeOrbCard(
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     if (hasReliableEstimate) {
                         Text(
-                            text = "$reclaimedMinutes min",
+                            text = "$animatedMinutes min",
                             style = MaterialTheme.typography.displayLarge,
                             color = MaterialTheme.colorScheme.onSurface
                         )
@@ -1089,6 +1095,61 @@ internal fun WarningBanner(
                     style = MaterialTheme.typography.labelLarge,
                     color = MaterialTheme.colorScheme.primary
                 )
+            }
+        }
+    }
+}
+
+@Composable
+internal fun WeeklySparklineCard(
+    weeklyStats: List<ReclaimCalculator.DailyStats>,
+    onClick: () -> Unit
+) {
+    if (weeklyStats.isEmpty()) return
+    val maxMillis = weeklyStats.maxOfOrNull { it.actualScreenTimeMillis }?.coerceAtLeast(60_000L) ?: 60_000L
+    val totalMinutes = (weeklyStats.sumOf { it.actualScreenTimeMillis } / 60_000L).toInt()
+    val savedMinutes = weeklyStats.sumOf { it.estimatedReclaimedSeconds ?: 0 } / 60
+    val primaryColor = MaterialTheme.colorScheme.primary
+    val trackColor = MaterialTheme.colorScheme.surfaceVariant
+
+    AnchorCard(modifier = Modifier.clickable(onClick = onClick)) {
+        Column(
+            modifier = Modifier.padding(18.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "7-DAY TREND",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Text(
+                    text = "${totalMinutes / 60}h ${totalMinutes % 60}m \u2022 +${savedMinutes}m saved",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = primaryColor
+                )
+            }
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(44.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.Bottom
+            ) {
+                weeklyStats.takeLast(7).forEach { day ->
+                    val fraction = (day.actualScreenTimeMillis.toFloat() / maxMillis.toFloat()).coerceIn(0.08f, 1f)
+                    val barColor = if (day.hasTrackedUsage) primaryColor else trackColor
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxHeight(fraction)
+                            .background(barColor, shape = MaterialTheme.shapes.extraSmall)
+                    )
+                }
             }
         }
     }

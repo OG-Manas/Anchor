@@ -1,6 +1,7 @@
 package com.anchor.focus.ui.main
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -9,13 +10,15 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
@@ -25,16 +28,20 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.TimePicker
+import androidx.compose.material3.rememberTimePickerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import com.anchor.focus.data.local.FocusSessionEntity
@@ -192,6 +199,10 @@ internal fun PlanTab(
                     style = MaterialTheme.typography.titleLarge,
                     color = MaterialTheme.colorScheme.onBackground
                 )
+
+                if (blocksForSelectedDay.isNotEmpty()) {
+                    DayTimeAxisBar(blocks = blocksForSelectedDay)
+                }
 
                 if (blocksForSelectedDay.isEmpty()) {
                     AnchorCard {
@@ -386,7 +397,70 @@ internal fun PlanTab(
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun DayTimeAxisBar(blocks: List<FocusSessionEntity>) {
+    val trackColor = MaterialTheme.colorScheme.surfaceVariant
+    val activeColor = MaterialTheme.colorScheme.primary
+    val breakColor = MaterialTheme.colorScheme.secondary
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Canvas(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(10.dp)
+        ) {
+            val totalMins = 1440f
+            val r = CornerRadius(5.dp.toPx(), 5.dp.toPx())
+            drawRoundRect(color = trackColor, size = size, cornerRadius = r)
+            blocks.filter { it.isEnabled }.forEach { block ->
+                val start = ScheduleEngine.startMinuteOfDay(block).toFloat()
+                val end = ScheduleEngine.endMinuteOfDay(block).toFloat()
+                val blockColor = if (ScheduleBlockType.fromRaw(block.blockType).restrictsApps) {
+                    activeColor
+                } else {
+                    breakColor
+                }
+                if (end > start) {
+                    val left = (start / totalMins) * size.width
+                    val width = ((end - start) / totalMins) * size.width
+                    drawRoundRect(
+                        color = blockColor,
+                        topLeft = Offset(left, 0f),
+                        size = Size(width.coerceAtLeast(4f), size.height),
+                        cornerRadius = r
+                    )
+                } else {
+                    val left1 = (start / totalMins) * size.width
+                    val width1 = ((totalMins - start) / totalMins) * size.width
+                    drawRoundRect(
+                        color = blockColor,
+                        topLeft = Offset(left1, 0f),
+                        size = Size(width1.coerceAtLeast(4f), size.height),
+                        cornerRadius = r
+                    )
+                    val width2 = (end / totalMins) * size.width
+                    if (width2 > 0f) {
+                        drawRoundRect(
+                            color = blockColor,
+                            topLeft = Offset(0f, 0f),
+                            size = Size(width2.coerceAtLeast(4f), size.height),
+                            cornerRadius = r
+                        )
+                    }
+                }
+            }
+        }
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Text("00:00", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text("12:00", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text("24:00", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3Api::class)
 @Composable
 private fun TimeBlockEditorDialog(
     initial: FocusSessionEntity?,
@@ -400,11 +474,13 @@ private fun TimeBlockEditorDialog(
             initial?.let { ScheduleBlockType.fromRaw(it.blockType) } ?: ScheduleBlockType.STUDY
         )
     }
-    var startHour by remember { mutableStateOf(initial?.startHour?.toString()?.padStart(2, '0') ?: "09") }
-    var startMin by remember { mutableStateOf(initial?.startMinute?.toString()?.padStart(2, '0') ?: "00") }
-    var endHour by remember { mutableStateOf(initial?.endHour?.toString()?.padStart(2, '0') ?: "11") }
-    var endMin by remember { mutableStateOf(initial?.endMinute?.toString()?.padStart(2, '0') ?: "00") }
-    var daysMask by remember { mutableStateOf(initial?.daysMask ?: ScheduleEngine.WEEKDAYS_MASK) }
+    var startHour by remember { mutableIntStateOf(initial?.startHour ?: 9) }
+    var startMin by remember { mutableIntStateOf(initial?.startMinute ?: 0) }
+    var endHour by remember { mutableIntStateOf(initial?.endHour ?: 11) }
+    var endMin by remember { mutableIntStateOf(initial?.endMinute ?: 0) }
+    var pickingStart by remember { mutableStateOf(false) }
+    var pickingEnd by remember { mutableStateOf(false) }
+    var daysMask by remember { mutableIntStateOf(initial?.daysMask ?: ScheduleEngine.WEEKDAYS_MASK) }
     var selectedPackages by remember {
         mutableStateOf(
             initial?.let { ScheduleEngine.restrictedPackages(it) }
@@ -412,22 +488,17 @@ private fun TimeBlockEditorDialog(
         )
     }
 
-    val sh = startHour.toIntOrNull()
-    val sm = startMin.toIntOrNull()
-    val eh = endHour.toIntOrNull()
-    val em = endMin.toIntOrNull()
-    val timesValid = sh != null && sh in 0..23 &&
-        sm != null && sm in 0..59 &&
-        eh != null && eh in 0..23 &&
-        em != null && em in 0..59 &&
-        (sh * 60 + sm) != (eh * 60 + em)
+    val timesValid = (startHour * 60 + startMin) != (endHour * 60 + endMin)
 
     AlertDialog(
         onDismissRequest = onDismiss,
         containerColor = MaterialTheme.colorScheme.surface,
         title = { Text(if (initial == null) "New Planned Activity" else "Edit Planned Activity") },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
                 OutlinedTextField(
                     value = name,
                     onValueChange = { if (it.length <= 40) name = it },
@@ -447,10 +518,10 @@ private fun TimeBlockEditorDialog(
                                 blockType = type
                                 if (type == ScheduleBlockType.BEDTIME && initial == null) {
                                     name = "Bedtime Wind-Down"
-                                    startHour = "22"
-                                    startMin = "30"
-                                    endHour = "06"
-                                    endMin = "30"
+                                    startHour = 22
+                                    startMin = 30
+                                    endHour = 6
+                                    endMin = 30
                                     daysMask = ScheduleEngine.ALL_DAYS_MASK
                                 } else if (type == ScheduleBlockType.BREAK && initial == null) {
                                     name = "Rest Break"
@@ -463,40 +534,20 @@ private fun TimeBlockEditorDialog(
 
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    OutlinedTextField(
-                        value = startHour,
-                        onValueChange = { v -> if (v.length <= 2 && v.all { it.isDigit() }) startHour = v },
-                        label = { Text("Start H") },
-                        singleLine = true,
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    OutlinedButton(
+                        onClick = { pickingStart = true },
                         modifier = Modifier.weight(1f)
-                    )
-                    OutlinedTextField(
-                        value = startMin,
-                        onValueChange = { v -> if (v.length <= 2 && v.all { it.isDigit() }) startMin = v },
-                        label = { Text("Start M") },
-                        singleLine = true,
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    ) {
+                        Text("Start: ${ScheduleEngine.formatMinuteOfDay(startHour * 60 + startMin)}")
+                    }
+                    OutlinedButton(
+                        onClick = { pickingEnd = true },
                         modifier = Modifier.weight(1f)
-                    )
-                    OutlinedTextField(
-                        value = endHour,
-                        onValueChange = { v -> if (v.length <= 2 && v.all { it.isDigit() }) endHour = v },
-                        label = { Text("End H") },
-                        singleLine = true,
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                        modifier = Modifier.weight(1f)
-                    )
-                    OutlinedTextField(
-                        value = endMin,
-                        onValueChange = { v -> if (v.length <= 2 && v.all { it.isDigit() }) endMin = v },
-                        label = { Text("End M") },
-                        singleLine = true,
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                        modifier = Modifier.weight(1f)
-                    )
+                    ) {
+                        Text("End: ${ScheduleEngine.formatMinuteOfDay(endHour * 60 + endMin)}")
+                    }
                 }
 
                 FlowRow(
@@ -522,10 +573,14 @@ private fun TimeBlockEditorDialog(
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                     FlowRow(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(max = 140.dp)
+                            .verticalScroll(rememberScrollState()),
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                         verticalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
-                        availableApps.take(5).forEach { app ->
+                        availableApps.forEach { app ->
                             val included = selectedPackages.contains(app.packageName)
                             FilterChip(
                                 selected = included,
@@ -536,7 +591,7 @@ private fun TimeBlockEditorDialog(
                                         selectedPackages + app.packageName
                                     }
                                 },
-                                label = { Text(app.appName.take(10)) }
+                                label = { Text(app.appName.take(14)) }
                             )
                         }
                     }
@@ -546,15 +601,15 @@ private fun TimeBlockEditorDialog(
         confirmButton = {
             Button(
                 onClick = {
-                    if (sh != null && sm != null && eh != null && em != null && (sh * 60 + sm) != (eh * 60 + em)) {
+                    if (timesValid) {
                         onSave(
                             initial?.id ?: 0L,
                             name,
                             blockType,
-                            sh,
-                            sm,
-                            eh,
-                            em,
+                            startHour,
+                            startMin,
+                            endHour,
+                            endMin,
                             daysMask,
                             selectedPackages,
                             blockType == ScheduleBlockType.DEEP_FOCUS
@@ -572,6 +627,48 @@ private fun TimeBlockEditorDialog(
             }
         }
     )
+
+    if (pickingStart || pickingEnd) {
+        val isStart = pickingStart
+        val pickerState = rememberTimePickerState(
+            initialHour = if (isStart) startHour else endHour,
+            initialMinute = if (isStart) startMin else endMin,
+            is24Hour = true
+        )
+        AlertDialog(
+            onDismissRequest = {
+                pickingStart = false
+                pickingEnd = false
+            },
+            title = { Text(if (isStart) "Select start time" else "Select end time") },
+            text = { TimePicker(state = pickerState) },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        if (isStart) {
+                            startHour = pickerState.hour
+                            startMin = pickerState.minute
+                        } else {
+                            endHour = pickerState.hour
+                            endMin = pickerState.minute
+                        }
+                        pickingStart = false
+                        pickingEnd = false
+                    }
+                ) {
+                    Text("Set")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = {
+                    pickingStart = false
+                    pickingEnd = false
+                }) {
+                    Text("Cancel")
+                }
+            }
+        )
+    }
 }
 
 @Preview(showBackground = true)

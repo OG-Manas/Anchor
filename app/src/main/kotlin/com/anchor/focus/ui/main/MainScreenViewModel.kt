@@ -38,6 +38,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
@@ -179,6 +180,8 @@ class MainScreenViewModel(application: Application) : AndroidViewModel(applicati
     private val _lastCompletedFocus = MutableStateFlow<CompletedFocusSessionEntity?>(null)
     private val _showRealityCheckOverride = MutableStateFlow(false)
     private val _exportedJson = MutableStateFlow<String?>(null)
+    private val _isRefreshing = MutableStateFlow(false)
+    val isRefreshing: StateFlow<Boolean> = _isRefreshing.asStateFlow()
 
     private var focusTickerJob: Job? = null
 
@@ -390,7 +393,9 @@ class MainScreenViewModel(application: Application) : AndroidViewModel(applicati
         _circuitTripped.value = SafetyGuard.isCircuitBreakerTripped(app)
 
         viewModelScope.launch(Dispatchers.IO) {
-            val statsByPkg = if (currentPermissions.usageAccessGranted) {
+            _isRefreshing.value = true
+            try {
+                val statsByPkg = if (currentPermissions.usageAccessGranted) {
                 usageStatsHelper.getTodayUsageStatsByPackage()
             } else {
                 emptyMap()
@@ -422,6 +427,9 @@ class MainScreenViewModel(application: Application) : AndroidViewModel(applicati
             )
             _allLaunchableApps.value = launchable
             _appDisplayNames.value = launchable.associate { it.packageName to it.appName }
+            } finally {
+                _isRefreshing.value = false
+            }
         }
     }
 

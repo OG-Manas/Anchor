@@ -21,6 +21,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import com.anchor.focus.data.reclaim.GamificationEngine
@@ -76,7 +77,12 @@ internal fun MeTab(
 
         // Level, XP, Coins & Streaks
         item(key = "me_level_streaks") {
-            AnchorCard {
+            val animatedXp = rememberAnimatedXp(g.totalXp)
+            val levelScale = rememberLevelPulseScale(g.level.level)
+            AnchorCard(modifier = Modifier.graphicsLayer {
+                scaleX = levelScale
+                scaleY = levelScale
+            }) {
                 Column(
                     modifier = Modifier.padding(18.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp)
@@ -93,7 +99,7 @@ internal fun MeTab(
                                 color = MaterialTheme.colorScheme.primary
                             )
                             Text(
-                                text = "${g.totalXp} XP \u00B7 ${g.totalCoins} Coins",
+                                text = "$animatedXp XP \u00B7 ${g.totalCoins} Coins",
                                 style = MaterialTheme.typography.titleLarge,
                                 color = MaterialTheme.colorScheme.onSurface
                             )

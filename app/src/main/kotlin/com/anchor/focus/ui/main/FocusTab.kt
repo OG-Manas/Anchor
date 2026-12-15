@@ -1,7 +1,16 @@
 package com.anchor.focus.ui.main
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -11,6 +20,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.AlertDialog
@@ -25,6 +35,8 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -32,15 +44,20 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
+import com.anchor.focus.core.HapticHelper
 import com.anchor.focus.data.local.CompletedFocusSessionEntity
 import com.anchor.focus.service.FocusMode
 import com.anchor.focus.service.FocusSubjects
 import com.anchor.focus.service.FocusTimerStyle
 import com.anchor.focus.ui.design.AnchorCard
+import com.anchor.focus.ui.design.AnchorPresets
 import com.anchor.focus.ui.theme.AnchorSpacing
 import com.anchor.focus.ui.theme.AnchorTheme
 
@@ -57,33 +74,69 @@ internal fun FocusTab(
 ) {
     val activeFocus = uiState.settings.activeFocusState
     val completedSession = uiState.lastCompletedFocus
+    val stage = when {
+        activeFocus != null -> 1
+        completedSession != null -> 2
+        else -> 0
+    }
+    val reducedMotion = rememberReducedMotion()
+    val view = LocalView.current
 
-    if (activeFocus != null) {
-        ActiveFocusScreen(
-            mode = activeFocus.mode,
-            timerStyle = activeFocus.timerStyle,
-            subject = activeFocus.subject,
-            taskName = activeFocus.taskName,
-            scheduleName = activeFocus.scheduleName,
-            isPaused = activeFocus.isPaused,
-            displaySeconds = uiState.focusRemainingSeconds,
-            interruptionCount = activeFocus.interruptionCount,
-            restrictedCount = activeFocus.restrictedPackages.size,
-            onTogglePause = onTogglePauseFocus,
-            onFinishStopwatch = onFinishStopwatch,
-            onEndSession = onEndFocusEarly
-        )
-        return
+    LaunchedEffect(completedSession?.id) {
+        if (completedSession != null && completedSession.completed) {
+            HapticHelper.playFocusComplete(view)
+        }
     }
 
-    if (completedSession != null) {
-        FocusCompleteScreen(
-            session = completedSession,
-            onSaveReflection = { reflection -> onSaveReflection(completedSession.id, reflection) },
-            onDone = onDismissCompletedFocus
-        )
-        return
+    AnimatedContent(
+        targetState = stage,
+        transitionSpec = {
+            val duration = if (reducedMotion) 0 else 220
+            fadeIn(animationSpec = tween(duration)) togetherWith fadeOut(animationSpec = tween(duration))
+        },
+        label = "focusStageTransition"
+    ) { targetStage ->
+        when (targetStage) {
+            1 -> if (activeFocus != null) {
+                ActiveFocusScreen(
+                    mode = activeFocus.mode,
+                    timerStyle = activeFocus.timerStyle,
+                    plannedMinutes = activeFocus.plannedMinutes,
+                    subject = activeFocus.subject,
+                    taskName = activeFocus.taskName,
+                    scheduleName = activeFocus.scheduleName,
+                    isPaused = activeFocus.isPaused,
+                    displaySeconds = uiState.focusRemainingSeconds,
+                    interruptionCount = activeFocus.interruptionCount,
+                    restrictedCount = activeFocus.restrictedPackages.size,
+                    onTogglePause = onTogglePauseFocus,
+                    onFinishStopwatch = onFinishStopwatch,
+                    onEndSession = onEndFocusEarly
+                )
+            }
+
+            2 -> if (completedSession != null) {
+                FocusCompleteScreen(
+                    session = completedSession,
+                    onSaveReflection = { reflection -> onSaveReflection(completedSession.id, reflection) },
+                    onDone = onDismissCompletedFocus
+                )
+            }
+
+            else -> FocusSetupContent(
+                uiState = uiState,
+                onStartFocus = onStartFocus
+            )
+        }
     }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun FocusSetupContent(
+    uiState: DashboardUiState,
+    onStartFocus: (FocusMode, FocusTimerStyle, Int, String, String, Set<String>) -> Unit
+) {
 
     var selectedStyle by rememberSaveable { mutableStateOf(FocusTimerStyle.COUNTDOWN) }
     var selectedMode by rememberSaveable { mutableStateOf(FocusMode.STUDY) }
@@ -230,7 +283,7 @@ internal fun FocusTab(
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
-                        val presets = listOf(15, 25, 45, 60)
+                        val presets = AnchorPresets.FocusDurations
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -486,6 +539,7 @@ internal fun FocusTab(
 private fun ActiveFocusScreen(
     mode: FocusMode,
     timerStyle: FocusTimerStyle,
+    plannedMinutes: Int,
     subject: String,
     taskName: String,
     scheduleName: String,
@@ -497,42 +551,88 @@ private fun ActiveFocusScreen(
     onFinishStopwatch: () -> Unit,
     onEndSession: () -> Unit
 ) {
+    val view = LocalView.current
+    DisposableEffect(Unit) {
+        view.keepScreenOn = true
+        onDispose { view.keepScreenOn = false }
+    }
+
     val mins = displaySeconds / 60
     val secs = displaySeconds % 60
     val clockText = "${mins.toString().padStart(2, '0')}:${secs.toString().padStart(2, '0')}"
 
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .padding(horizontal = 24.dp, vertical = 32.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Center
-    ) {
-        Text(
-            text = if (scheduleName.isNotBlank()) {
-                "PLANNED: ${scheduleName.uppercase()}"
-            } else {
-                "${mode.title.uppercase()} \u2022 ${timerStyle.title.uppercase()}"
-            },
-            style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.colorScheme.primary
-        )
-        if (subject.isNotBlank() || taskName.isNotBlank()) {
-            val label = listOf(subject, taskName).filter { it.isNotBlank() }.joinToString(" \u2022 ")
+    val totalSecs = (plannedMinutes * 60).coerceAtLeast(1)
+    val rawProgress = if (timerStyle == FocusTimerStyle.STOPWATCH) {
+        ((displaySeconds % 3600).toFloat() / 3600f).coerceIn(0.05f, 1f)
+    } else {
+        ((totalSecs - displaySeconds).toFloat() / totalSecs.toFloat()).coerceIn(0f, 1f)
+    }
+    val reducedMotion = rememberReducedMotion()
+    val animatedProgress by animateFloatAsState(
+        targetValue = rawProgress,
+        animationSpec = tween(durationMillis = if (reducedMotion) 0 else 450, easing = FastOutSlowInEasing),
+        label = "focusRingProgress"
+    )
+    val trackColor = MaterialTheme.colorScheme.surfaceVariant
+    val primaryColor = MaterialTheme.colorScheme.primary
+
+    FocusAmbientBackground(progress = animatedProgress, isPaused = isPaused) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = 24.dp, vertical = 32.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center
+        ) {
             Text(
-                text = label,
-                style = MaterialTheme.typography.titleMedium,
-                color = MaterialTheme.colorScheme.onSurface,
-                textAlign = TextAlign.Center,
-                modifier = Modifier.padding(top = 6.dp)
+                text = if (scheduleName.isNotBlank()) {
+                    "PLANNED: ${scheduleName.uppercase()}"
+                } else {
+                    "${mode.title.uppercase()} \u2022 ${timerStyle.title.uppercase()}"
+                },
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.primary
             )
-        }
-        Text(
-            text = clockText,
-            style = MaterialTheme.typography.displayLarge,
-            color = MaterialTheme.colorScheme.onBackground,
-            modifier = Modifier.padding(vertical = 18.dp)
-        )
+            if (subject.isNotBlank() || taskName.isNotBlank()) {
+                val label = listOf(subject, taskName).filter { it.isNotBlank() }.joinToString(" \u2022 ")
+                Text(
+                    text = label,
+                    style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.padding(top = 6.dp)
+                )
+            }
+
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .padding(vertical = 22.dp)
+                    .size(224.dp)
+            ) {
+                Canvas(modifier = Modifier.size(224.dp)) {
+                    val stroke = 10.dp.toPx()
+                    drawArc(
+                        color = trackColor,
+                        startAngle = -90f,
+                        sweepAngle = 360f,
+                        useCenter = false,
+                        style = Stroke(width = stroke, cap = StrokeCap.Round)
+                    )
+                    drawArc(
+                        color = primaryColor,
+                        startAngle = -90f,
+                        sweepAngle = 360f * animatedProgress,
+                        useCenter = false,
+                        style = Stroke(width = stroke, cap = StrokeCap.Round)
+                    )
+                }
+                Text(
+                    text = clockText,
+                    style = MaterialTheme.typography.displayLarge,
+                    color = MaterialTheme.colorScheme.onBackground
+                )
+            }
         val statusText = buildString {
             append(
                 when {
@@ -612,6 +712,7 @@ private fun ActiveFocusScreen(
             ) {
                 Text(if (isPaused) "Resume Stopwatch" else "Pause Stopwatch")
             }
+        }
         }
     }
 }

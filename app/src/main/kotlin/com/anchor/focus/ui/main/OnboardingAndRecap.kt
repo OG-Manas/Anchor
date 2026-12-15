@@ -39,6 +39,7 @@ import com.anchor.focus.R
 import com.anchor.focus.core.permissions.PermissionHealthState
 import com.anchor.focus.data.reclaim.ReclaimCalculator
 import com.anchor.focus.ui.design.AnchorCard
+import com.anchor.focus.ui.design.AnchorPresets
 import kotlinx.coroutines.launch
 
 @Composable
@@ -258,7 +259,7 @@ internal fun RealityCheckFlow(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        listOf(15, 30, 45, 60).forEach { mins ->
+                        AnchorPresets.ReclaimGoals.forEach { mins ->
                             FilterChip(
                                 selected = goalMinutes == mins,
                                 onClick = { goalMinutes = mins },
@@ -279,7 +280,7 @@ internal fun RealityCheckFlow(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        listOf(0, 5, 10, 15).forEach { mins ->
+                        AnchorPresets.ShortFormBudgets.take(4).forEach { mins ->
                             FilterChip(
                                 selected = shortFormMinutes == mins,
                                 onClick = { shortFormMinutes = mins },

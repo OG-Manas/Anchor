@@ -303,4 +303,40 @@ class MainScreenTest {
             assertEquals(true, scrollBlockingOpened)
         }
     }
+
+    @Test
+    fun activeFocus_pauseAndResumeMaintainsDisplayedTimer() {
+        var paused by mutableStateOf(false)
+        composeTestRule.setContent {
+            AnchorTheme {
+                FocusTab(
+                    uiState = DashboardUiState(
+                        settings = AnchorSettings(
+                            activeFocusState = com.anchor.focus.data.preferences.ActiveFocusState(
+                                mode = com.anchor.focus.service.FocusMode.STUDY,
+                                timerStyle = com.anchor.focus.service.FocusTimerStyle.COUNTDOWN,
+                                plannedMinutes = 25,
+                                startedAtMillis = 1_000L,
+                                endAtMillis = 1_501_000L,
+                                isPaused = paused,
+                                pausedRemainingSeconds = 1200
+                            )
+                        ),
+                        focusRemainingSeconds = 1200
+                    ),
+                    onStartFocus = { _, _, _, _, _, _ -> },
+                    onTogglePauseFocus = { paused = !paused },
+                    onFinishStopwatch = {},
+                    onEndFocusEarly = {},
+                    onSaveReflection = { _, _ -> },
+                    onDismissCompletedFocus = {}
+                )
+            }
+        }
+
+        composeTestRule.onNodeWithText("20:00").assertIsDisplayed()
+        composeTestRule.onNodeWithText("Pause").performClick()
+        composeTestRule.onNodeWithText("Resume").assertIsDisplayed()
+        composeTestRule.onNodeWithText("20:00").assertIsDisplayed()
+    }
 }

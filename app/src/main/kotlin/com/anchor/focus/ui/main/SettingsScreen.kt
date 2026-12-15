@@ -49,6 +49,7 @@ import com.anchor.focus.BuildConfig
 import com.anchor.focus.data.reclaim.ReclaimCalculator
 import com.anchor.focus.data.usage.AppUsageSummary
 import com.anchor.focus.ui.design.AnchorCard
+import com.anchor.focus.ui.design.AnchorPresets
 import com.anchor.focus.ui.theme.AnchorSpacing
 import com.anchor.focus.ui.theme.ThemeMode
 import java.time.Instant
@@ -369,6 +370,21 @@ internal fun SettingsScreen(
                                         )
                                     }
                                 }
+                                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f))
+                                Text(
+                                    text = "WHY MIGHT ANCHOR STOP WORKING?",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                Text(
+                                    text = "\u2022 Xiaomi / HyperOS: Apps \u2192 Anchor \u2192 Auto-start ON, Battery saver: No restrictions.\n" +
+                                        "\u2022 Oppo / ColorOS: Battery \u2192 App battery management \u2192 Allow auto-start & background.\n" +
+                                        "\u2022 Vivo / FuntouchOS: i-Manager \u2192 App manager \u2192 Allow auto-start & background pop-up.\n" +
+                                        "\u2022 Samsung / One UI: Battery \u2192 Background usage limits \u2192 Remove Anchor from Sleeping apps.\n" +
+                                        "\u2022 Huawei / HarmonyOS: Apps \u2192 Anchor \u2192 Launch \u2192 Manage manually (all 3 ON).",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
                             }
                         }
                     }
@@ -662,7 +678,7 @@ internal fun SettingsScreen(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            listOf(60, 120, 180, 240).forEach { mins ->
+                            AnchorPresets.ScreenTimeGoals.forEach { mins ->
                                 FilterChip(
                                     selected = settings.dailyScreenTimeGoalMinutes == mins,
                                     onClick = { onSetDailyScreenTimeGoal(mins) },
@@ -680,7 +696,7 @@ internal fun SettingsScreen(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            listOf(15, 30, 45, 60).forEach { mins ->
+                            AnchorPresets.ReclaimGoals.forEach { mins ->
                                 FilterChip(
                                     selected = settings.dailyReclaimGoalMinutes == mins,
                                     onClick = { onSetReclaimGoal(mins) },
@@ -1074,7 +1090,7 @@ private fun ScrollBlockingSettingsContent(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            listOf(0, 5, 10, 15, 20, 30).forEach { mins ->
+                            AnchorPresets.ShortFormBudgets.forEach { mins ->
                                 FilterChip(
                                     selected = settings.shortFormDailyLimitMinutes == mins,
                                     onClick = { onSelectBudget(mins) },
