@@ -35,6 +35,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import com.anchor.focus.data.local.FocusSessionEntity
 import com.anchor.focus.data.local.ScheduleBlockLogEntity
@@ -42,6 +43,8 @@ import com.anchor.focus.data.local.ScheduleBlockStatus
 import com.anchor.focus.service.ScheduleBlockType
 import com.anchor.focus.service.ScheduleEngine
 import com.anchor.focus.ui.design.AnchorCard
+import com.anchor.focus.ui.theme.AnchorSpacing
+import com.anchor.focus.ui.theme.AnchorTheme
 import java.time.DayOfWeek
 import java.time.LocalDate
 import java.time.format.TextStyle
@@ -81,8 +84,8 @@ internal fun PlanTab(
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(horizontal = 20.dp, vertical = 20.dp),
-        verticalArrangement = Arrangement.spacedBy(20.dp)
+        contentPadding = PaddingValues(horizontal = AnchorSpacing.lg, vertical = AnchorSpacing.lg),
+        verticalArrangement = Arrangement.spacedBy(AnchorSpacing.lg)
     ) {
         item(key = "plan_header") {
             Row(
@@ -569,4 +572,21 @@ private fun TimeBlockEditorDialog(
             }
         }
     )
+}
+
+@Preview(showBackground = true)
+@Composable
+private fun PlanTabPreview() {
+    AnchorTheme {
+        PlanTab(
+            uiState = DashboardUiState(),
+            onStartScheduledFocus = {},
+            onOpenFocusTab = {},
+            onSaveTimeBlock = { _, _, _, _, _, _, _, _, _, _ -> },
+            onToggleTimeBlock = {},
+            onSkipTimeBlockToday = {},
+            onDeleteTimeBlock = {},
+            onMarkScheduleCompleted = {}
+        )
+    }
 }

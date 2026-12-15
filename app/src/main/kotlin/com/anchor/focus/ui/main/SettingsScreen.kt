@@ -1,6 +1,7 @@
 package com.anchor.focus.ui.main
 
 import android.os.Build
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -44,9 +45,11 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.dp
+import com.anchor.focus.BuildConfig
 import com.anchor.focus.data.reclaim.ReclaimCalculator
 import com.anchor.focus.data.usage.AppUsageSummary
 import com.anchor.focus.ui.design.AnchorCard
+import com.anchor.focus.ui.theme.AnchorSpacing
 import com.anchor.focus.ui.theme.ThemeMode
 import java.time.Instant
 import java.time.ZoneId
@@ -110,6 +113,8 @@ internal fun SettingsScreen(
         return
     }
 
+    BackHandler(onBack = onBack)
+
     Column(modifier = Modifier.fillMaxSize()) {
         Row(
             modifier = Modifier
@@ -139,7 +144,7 @@ internal fun SettingsScreen(
 
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(horizontal = 20.dp, vertical = 12.dp),
+            contentPadding = PaddingValues(horizontal = AnchorSpacing.lg, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(18.dp)
         ) {
             // 1. PROTECTION
@@ -862,7 +867,7 @@ internal fun SettingsScreen(
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                         Text(
-                            text = "Anchor 2.0.0",
+                            text = "Anchor ${BuildConfig.VERSION_NAME}",
                             style = MaterialTheme.typography.titleMedium,
                             color = MaterialTheme.colorScheme.onSurface
                         )
@@ -955,6 +960,8 @@ private fun ScrollBlockingSettingsContent(
     val monitor = uiState.monitorState
     val accessibilityReady = uiState.permissions.accessibilityEnabled
 
+    BackHandler(onBack = onBack)
+
     Column(modifier = Modifier.fillMaxSize()) {
         Row(
             modifier = Modifier
@@ -984,7 +991,7 @@ private fun ScrollBlockingSettingsContent(
 
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(horizontal = 20.dp, vertical = 12.dp),
+            contentPadding = PaddingValues(horizontal = AnchorSpacing.lg, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(18.dp)
         ) {
             if (!accessibilityReady) {

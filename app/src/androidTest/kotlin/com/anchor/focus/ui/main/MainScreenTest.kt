@@ -169,36 +169,36 @@ class MainScreenTest {
     }
 
     @Test
-    fun todayLightThemeShowsHonestUnavailableAndBaselineMessagesWhenPermissionsMissing() {
+    fun homeLightThemeShowsHonestUnavailableAndScrollBlockingStatusWhenPermissionsMissing() {
         composeTestRule.setContent {
             AnchorTheme(themeMode = ThemeMode.LIGHT) {
-                TodayTab(
+                HomeTab(
                     uiState = DashboardUiState(
                         permissions = PermissionHealthState(usageAccessGranted = false)
                     ),
                     onToggleMaster = {},
-                    onSetDailyScreenTimeGoal = {},
                     onEditAppRule = {},
                     onResetCircuit = {},
-                    onOpenControlTab = {},
+                    onStartScheduledFocus = {},
                     onOpenFocusTab = {},
-                    onOpenYouTab = {}
+                    onOpenPlanTab = {},
+                    onOpenMeTab = {},
+                    onOpenSettings = {}
                 )
             }
         }
 
         composeTestRule.onNodeWithText("ESTIMATE").assertIsDisplayed()
         composeTestRule.onNodeWithText("No saved estimate yet").assertIsDisplayed()
-        composeTestRule.onNodeWithText("Screen time unavailable").assertIsDisplayed()
-        composeTestRule.onNode(hasScrollAction()).performScrollToKey("daily_screen_time_goal")
-        composeTestRule.onNodeWithText("1 hour").assertIsDisplayed()
-        composeTestRule.onNodeWithText("2 hours").assertIsDisplayed()
-        composeTestRule.onNodeWithText("Custom").assertIsDisplayed()
+        composeTestRule.onNode(hasScrollAction()).performScrollToKey("daily_time_balance")
+        composeTestRule.onNodeWithText("TODAY'S TIME BALANCE").assertIsDisplayed()
+        composeTestRule.onNodeWithText("Scroll Blocking").assertIsDisplayed()
+        composeTestRule.onNodeWithText("Accessibility off").assertIsDisplayed()
     }
 
     @Test
-    fun todayGoalSelectionAndWeeklyBreakdownRenderRealMetricsWithoutFakeData() {
-        var updatedGoalMinutes = 0
+    fun homeAndMeRenderRealMetricsAndScrollBlockingDeepLinkWithoutFakeData() {
+        var scrollBlockingOpened = false
         val todayKey = "2026-12-14"
         val yesterdayKey = "2026-12-13"
         val uiState = DashboardUiState(
@@ -281,31 +281,26 @@ class MainScreenTest {
 
         composeTestRule.setContent {
             AnchorTheme(themeMode = ThemeMode.DARK) {
-                TodayTab(
+                HomeTab(
                     uiState = uiState,
                     onToggleMaster = {},
-                    onSetDailyScreenTimeGoal = { updatedGoalMinutes = it },
                     onEditAppRule = {},
                     onResetCircuit = {},
-                    onOpenControlTab = {},
+                    onStartScheduledFocus = {},
                     onOpenFocusTab = {},
-                    onOpenYouTab = {}
+                    onOpenPlanTab = {},
+                    onOpenMeTab = {},
+                    onOpenSettings = {},
+                    onOpenScrollBlocking = { scrollBlockingOpened = true }
                 )
             }
         }
 
         composeTestRule.onNodeWithText("12 min").assertIsDisplayed()
-        composeTestRule.onNodeWithText("Building your 7-day baseline (1/7 days).").assertIsDisplayed()
-        composeTestRule.onNode(hasScrollAction()).performScrollToKey("daily_screen_time_goal")
-        composeTestRule.onNodeWithText("1 hour").performClick()
+        composeTestRule.onNode(hasScrollAction()).performScrollToKey("daily_time_balance")
+        composeTestRule.onNodeWithText("Scroll Blocking").performClick()
         composeTestRule.runOnIdle {
-            assertEquals(60, updatedGoalMinutes)
+            assertEquals(true, scrollBlockingOpened)
         }
-        composeTestRule.onNode(hasScrollAction()).performScrollToKey("weekly_reclaim_insights")
-        composeTestRule.onNodeWithText("Weekly Insights").assertIsDisplayed()
-        composeTestRule.onNode(hasScrollAction()).performScrollToKey("anchor_activity")
-        composeTestRule.onNodeWithText("Anchor Activity").assertIsDisplayed()
-        composeTestRule.onNode(hasScrollAction()).performScrollToNode(hasText("Deep Focus"))
-        composeTestRule.onNodeWithText("Deep Focus").assertIsDisplayed()
     }
 }

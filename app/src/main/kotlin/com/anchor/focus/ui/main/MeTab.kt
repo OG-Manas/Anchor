@@ -21,9 +21,12 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import com.anchor.focus.data.reclaim.GamificationEngine
 import com.anchor.focus.ui.design.AnchorCard
+import com.anchor.focus.ui.theme.AnchorSpacing
+import com.anchor.focus.ui.theme.AnchorTheme
 
 @Composable
 internal fun MeTab(
@@ -36,8 +39,8 @@ internal fun MeTab(
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(horizontal = 20.dp, vertical = 20.dp),
-        verticalArrangement = Arrangement.spacedBy(20.dp)
+        contentPadding = PaddingValues(horizontal = AnchorSpacing.lg, vertical = AnchorSpacing.lg),
+        verticalArrangement = Arrangement.spacedBy(AnchorSpacing.lg)
     ) {
         // Header with upper-right Settings Gear Icon
         item(key = "me_header") {
@@ -369,5 +372,17 @@ internal fun MeTab(
         item(key = "me_monthly_heatmap") {
             MonthlyHeatmapCard(monthlyHeatmapMillis = uiState.monthlyHeatmapMillis)
         }
+    }
+}
+
+@Preview(showBackground = true)
+@Composable
+private fun MeTabPreview() {
+    AnchorTheme {
+        MeTab(
+            uiState = DashboardUiState(),
+            onOpenSettings = {},
+            onOpenWeeklyRecap = {}
+        )
     }
 }

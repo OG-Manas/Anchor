@@ -26,7 +26,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
+import com.anchor.focus.ui.theme.AnchorTheme
 import com.anchor.focus.data.local.FocusSessionEntity
 import com.anchor.focus.data.local.InterventionTypes
 import com.anchor.focus.data.usage.AppUsageSummary
@@ -558,4 +560,22 @@ private fun formatMinutesCompact(minutes: Int): String {
     val h = minutes / 60
     val m = minutes % 60
     return if (h > 0) "${h}h ${m}m" else "${m}m"
+}
+
+@Preview(showBackground = true)
+@Composable
+private fun HomeTabPreview() {
+    AnchorTheme {
+        HomeTab(
+            uiState = DashboardUiState(),
+            onToggleMaster = {},
+            onEditAppRule = {},
+            onResetCircuit = {},
+            onStartScheduledFocus = {},
+            onOpenFocusTab = {},
+            onOpenPlanTab = {},
+            onOpenMeTab = {},
+            onOpenSettings = {}
+        )
+    }
 }

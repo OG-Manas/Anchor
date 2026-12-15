@@ -34,12 +34,15 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import com.anchor.focus.data.local.CompletedFocusSessionEntity
 import com.anchor.focus.service.FocusMode
 import com.anchor.focus.service.FocusSubjects
 import com.anchor.focus.service.FocusTimerStyle
 import com.anchor.focus.ui.design.AnchorCard
+import com.anchor.focus.ui.theme.AnchorSpacing
+import com.anchor.focus.ui.theme.AnchorTheme
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -101,8 +104,8 @@ internal fun FocusTab(
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(horizontal = 20.dp, vertical = 20.dp),
-        verticalArrangement = Arrangement.spacedBy(20.dp)
+        contentPadding = PaddingValues(horizontal = AnchorSpacing.lg, vertical = AnchorSpacing.lg),
+        verticalArrangement = Arrangement.spacedBy(AnchorSpacing.lg)
     ) {
         item(key = "focus_header") {
             Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
@@ -701,5 +704,21 @@ private fun FocusCompleteScreen(
                 }
             }
         }
+    }
+}
+
+@Preview(showBackground = true)
+@Composable
+private fun FocusTabPreview() {
+    AnchorTheme {
+        FocusTab(
+            uiState = DashboardUiState(),
+            onStartFocus = { _, _, _, _, _, _ -> },
+            onTogglePauseFocus = {},
+            onFinishStopwatch = {},
+            onEndFocusEarly = {},
+            onSaveReflection = { _, _ -> },
+            onDismissCompletedFocus = {}
+        )
     }
 }
