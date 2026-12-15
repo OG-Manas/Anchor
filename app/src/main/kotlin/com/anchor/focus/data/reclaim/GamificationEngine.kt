@@ -121,6 +121,7 @@ object GamificationEngine {
             .groupBy { it.dateKey }
         val completedBlocksByDate = scheduleBlockLogs
             .filter { it.status == ScheduleBlockStatus.COMPLETED }
+            .distinctBy { it.scheduleId to it.dateKey }
             .groupBy { it.dateKey }
 
         val allDates = (focusByDate.keys + leftInterventionsByDate.keys + completedBlocksByDate.keys)
@@ -133,16 +134,23 @@ object GamificationEngine {
         for (dateKey in allDates) {
             val dayFocus = focusByDate[dateKey].orEmpty()
                 .filter { it.completed && it.actualSeconds >= 300 }
+            val linkedScheduleIds = dayFocus.mapNotNull { it.scheduleId }.toSet()
             val dayBlocks = completedBlocksByDate[dateKey].orEmpty()
             val dayExits = leftInterventionsByDate[dateKey].orEmpty()
                 .take(MAX_DAILY_INTERVENTION_REWARDS)
 
             val focusXp = dayFocus.sumOf { ((it.actualSeconds / 60).coerceAtMost(120)) }
-            val blockXp = dayBlocks.size * 20
+            val blockXp = dayBlocks.sumOf { block ->
+                val isLinkedToFocus = block.completedFocusSessionId != null || block.scheduleId in linkedScheduleIds
+                if (isLinkedToFocus) 10 else 20
+            }
             val exitXp = dayExits.size * 5
 
             val focusCoins = dayFocus.sumOf { if (it.actualSeconds >= 900) 10 else 5 }
-            val blockCoins = dayBlocks.size * 5
+            val blockCoins = dayBlocks.sumOf { block ->
+                val isLinkedToFocus = block.completedFocusSessionId != null || block.scheduleId in linkedScheduleIds
+                if (isLinkedToFocus) 0 else 5
+            }
             val exitCoins = dayExits.size * 2
 
             val dayChallenges = buildChallengesForDay(

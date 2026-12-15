@@ -40,7 +40,9 @@ data class ActiveFocusState(
     val pausedRemainingSeconds: Int = 0,
     val accumulatedPausedSeconds: Int = 0,
     val interruptionCount: Int = 0,
-    val restrictedPackages: Set<String> = emptySet()
+    val restrictedPackages: Set<String> = emptySet(),
+    val scheduleId: Long? = null,
+    val scheduleName: String = ""
 )
 
 data class AnchorSettings(
@@ -390,7 +392,9 @@ class AnchorPreferences(private val context: Context) {
                 pausedRemainingSeconds = obj.optInt("pausedRemainingSeconds", 0),
                 accumulatedPausedSeconds = obj.optInt("accumulatedPausedSeconds", 0),
                 interruptionCount = obj.optInt("interruptionCount", 0),
-                restrictedPackages = pkgs
+                restrictedPackages = pkgs,
+                scheduleId = obj.optLong("scheduleId", -1L).takeIf { it > 0L },
+                scheduleName = obj.optString("scheduleName", "")
             )
         } catch (_: Exception) {
             null
@@ -415,6 +419,10 @@ class AnchorPreferences(private val context: Context) {
             put("accumulatedPausedSeconds", state.accumulatedPausedSeconds)
             put("interruptionCount", state.interruptionCount)
             put("restrictedPackages", arr)
+            if (state.scheduleId != null && state.scheduleId > 0L) {
+                put("scheduleId", state.scheduleId)
+            }
+            put("scheduleName", state.scheduleName)
         }.toString()
     }
 }

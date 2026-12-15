@@ -57,7 +57,8 @@ data class ScheduleBlockLogEntity(
     val plannedStartMinuteOfDay: Int,
     val plannedEndMinuteOfDay: Int,
     val status: String, // ScheduleBlockStatus
-    val recordedAtMillis: Long
+    val recordedAtMillis: Long,
+    val completedFocusSessionId: Long? = null
 )
 
 object InterventionTypes {
@@ -121,5 +122,7 @@ data class CompletedFocusSessionEntity(
     val timerStyle: String = "COUNTDOWN", // "COUNTDOWN", "POMODORO", "STOPWATCH"
     val subject: String = "",
     val taskName: String = "",
-    val interruptionCount: Int = 0
+    val interruptionCount: Int = 0,
+    val scheduleId: Long? = null,
+    val scheduleName: String = ""
 )

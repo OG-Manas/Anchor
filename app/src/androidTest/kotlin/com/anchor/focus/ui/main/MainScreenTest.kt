@@ -7,6 +7,7 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasScrollAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToKey
@@ -38,7 +39,7 @@ class MainScreenTest {
 
     @Test
     fun dashboardRendersFourDestinationsAndSupportsTabNavigation() {
-        var currentTab by mutableStateOf(AnchorTab.TODAY)
+        var currentTab by mutableStateOf(AnchorTab.HOME)
 
         composeTestRule.setContent {
             AnchorTheme(themeMode = ThemeMode.DARK) {
@@ -87,14 +88,37 @@ class MainScreenTest {
                 )
             }
         }
-        composeTestRule.onNodeWithText("Today").assertIsDisplayed()
-        composeTestRule.onNodeWithText("Control").assertIsDisplayed()
+        composeTestRule.onNodeWithText("Home").assertIsDisplayed()
         composeTestRule.onNodeWithText("Focus").assertIsDisplayed()
-        composeTestRule.onNodeWithText("You").assertIsDisplayed()
+        composeTestRule.onNodeWithText("Plan").assertIsDisplayed()
+        composeTestRule.onNodeWithText("Me").assertIsDisplayed()
 
-        composeTestRule.onNodeWithText("Control").performClick()
+        composeTestRule.onNodeWithText("Plan").performClick()
         composeTestRule.runOnIdle {
-            assertEquals(AnchorTab.CONTROL, currentTab)
+            assertEquals(AnchorTab.PLAN, currentTab)
+        }
+
+        composeTestRule.onNodeWithText("Me").performClick()
+        composeTestRule.runOnIdle {
+            assertEquals(AnchorTab.ME, currentTab)
+        }
+    }
+
+    @Test
+    fun meTab_settingsGearIcon_opensSettingsCallback() {
+        var settingsOpened = false
+        composeTestRule.setContent {
+            AnchorTheme {
+                MeTab(
+                    uiState = DashboardUiState(),
+                    onOpenSettings = { settingsOpened = true },
+                    onOpenWeeklyRecap = {}
+                )
+            }
+        }
+        composeTestRule.onNodeWithContentDescription("Settings").assertIsDisplayed().performClick()
+        composeTestRule.runOnIdle {
+            assertEquals(true, settingsOpened)
         }
     }
 

@@ -16,9 +16,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.EventNote
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.Person
-import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.Timer
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -60,10 +60,10 @@ import com.anchor.focus.ui.theme.AnchorTheme
 import com.anchor.focus.ui.theme.ThemeMode
 
 internal enum class AnchorTab(val label: String, val icon: ImageVector) {
-    TODAY("Today", Icons.Rounded.Home),
-    CONTROL("Control", Icons.Rounded.Shield),
+    HOME("Home", Icons.Rounded.Home),
     FOCUS("Focus", Icons.Rounded.Timer),
-    YOU("You", Icons.Rounded.Person)
+    PLAN("Plan", Icons.Rounded.EventNote),
+    ME("Me", Icons.Rounded.Person)
 }
 
 @Composable
@@ -73,7 +73,8 @@ fun MainScreen(
 ) {
     val context = LocalContext.current
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
-    var selectedTab by rememberSaveable { mutableStateOf(AnchorTab.TODAY) }
+    var selectedTab by rememberSaveable { mutableStateOf(AnchorTab.HOME) }
+    var showSettings by rememberSaveable { mutableStateOf(false) }
     var editingApp by remember { mutableStateOf<AppUsageSummary?>(null) }
     var showAddAppSheet by remember { mutableStateOf(false) }
     var showWeeklyRecap by remember { mutableStateOf(false) }
@@ -119,7 +120,13 @@ fun MainScreen(
     MainScreenContent(
         uiState = uiState,
         selectedTab = selectedTab,
-        onSelectTab = { selectedTab = it },
+        showSettings = showSettings,
+        onSelectTab = {
+            showSettings = false
+            selectedTab = it
+        },
+        onOpenSettings = { showSettings = true },
+        onCloseSettings = { showSettings = false },
         onToggleMaster = viewModel::toggleMasterProtection,
         onPauseProtection = viewModel::pauseProtectionForMinutes,
         onResumeProtection = viewModel::resumeProtectionNow,
@@ -133,7 +140,10 @@ fun MainScreen(
         onEditAppRule = { editingApp = it },
         onOpenAddApp = { showAddAppSheet = true },
         onResetCircuit = viewModel::resetCircuitBreaker,
-        onStartFocus = viewModel::startFocusSession,
+        onStartScheduledFocus = viewModel::startFocusFromSchedule,
+        onStartFocus = { mode, style, mins, subject, task, pkgs ->
+            viewModel.startFocusSession(mode, style, mins, subject, task, pkgs)
+        },
         onTogglePauseFocus = viewModel::togglePauseFocusSession,
         onFinishStopwatch = viewModel::finishFocusStopwatch,
         onEndFocusEarly = viewModel::endFocusSessionEarly,
@@ -266,7 +276,10 @@ fun MainScreen(
 internal fun MainScreenContent(
     uiState: DashboardUiState,
     selectedTab: AnchorTab,
+    showSettings: Boolean = false,
     onSelectTab: (AnchorTab) -> Unit,
+    onOpenSettings: () -> Unit = {},
+    onCloseSettings: () -> Unit = {},
     onToggleMaster: (Boolean) -> Unit,
     onPauseProtection: (Int) -> Unit,
     onResumeProtection: () -> Unit,
@@ -280,6 +293,7 @@ internal fun MainScreenContent(
     onEditAppRule: (AppUsageSummary) -> Unit,
     onOpenAddApp: () -> Unit,
     onResetCircuit: () -> Unit,
+    onStartScheduledFocus: (FocusSessionEntity) -> Unit = {},
     onStartFocus: (FocusMode, FocusTimerStyle, Int, String, String, Set<String>) -> Unit,
     onTogglePauseFocus: () -> Unit,
     onFinishStopwatch: () -> Unit,
@@ -314,13 +328,15 @@ internal fun MainScreenContent(
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
         bottomBar = {
-            AnchorBottomNavigation(
-                items = navItems,
-                selectedId = selectedTab.name,
-                onSelect = { id ->
-                    AnchorTab.entries.firstOrNull { it.name == id }?.let(onSelectTab)
-                }
-            )
+            if (!showSettings) {
+                AnchorBottomNavigation(
+                    items = navItems,
+                    selectedId = selectedTab.name,
+                    onSelect = { id ->
+                        AnchorTab.entries.firstOrNull { it.name == id }?.let(onSelectTab)
+                    }
+                )
+            }
         }
     ) { innerPadding ->
         Box(
@@ -329,59 +345,27 @@ internal fun MainScreenContent(
                 .padding(innerPadding),
             contentAlignment = Alignment.TopCenter
         ) {
-            Crossfade(
-                targetState = selectedTab,
-                animationSpec = tween(durationMillis = 180),
-                modifier = Modifier
-                    .widthIn(max = 600.dp)
-                    .fillMaxSize(),
-                label = "tabCrossfade"
-            ) { tab ->
-                when (tab) {
-                    AnchorTab.TODAY -> TodayTab(
+            if (showSettings) {
+                Box(
+                    modifier = Modifier
+                        .widthIn(max = 600.dp)
+                        .fillMaxSize()
+                ) {
+                    SettingsScreen(
                         uiState = uiState,
-                        onToggleMaster = onToggleMaster,
-                        onSetDailyScreenTimeGoal = onSetDailyScreenTimeGoal,
-                        onEditAppRule = onEditAppRule,
-                        onResetCircuit = onResetCircuit,
-                        onOpenControlTab = { onSelectTab(AnchorTab.CONTROL) },
-                        onOpenFocusTab = { onSelectTab(AnchorTab.FOCUS) },
-                        onOpenYouTab = { onSelectTab(AnchorTab.YOU) }
-                    )
-
-                    AnchorTab.CONTROL -> ControlTab(
-                        uiState = uiState,
+                        onBack = onCloseSettings,
                         onToggleMaster = onToggleMaster,
                         onPauseProtection = onPauseProtection,
                         onResumeProtection = onResumeProtection,
                         onSelectBudget = onSelectBudget,
+                        onSetDailyScreenTimeGoal = onSetDailyScreenTimeGoal,
                         onToggleBePresent = onToggleBePresent,
                         onToggleNoScroll = onToggleNoScroll,
                         onToggleBlockWholeTikTok = onToggleBlockWholeTikTok,
                         onToggleStrict = onToggleStrict,
                         onOpenPinSetup = onOpenPinSetup,
                         onEditAppRule = onEditAppRule,
-                        onOpenAddApp = onOpenAddApp
-                    )
-
-                    AnchorTab.FOCUS -> FocusTab(
-                        uiState = uiState,
-                        onStartFocus = onStartFocus,
-                        onTogglePauseFocus = onTogglePauseFocus,
-                        onFinishStopwatch = onFinishStopwatch,
-                        onEndFocusEarly = onEndFocusEarly,
-                        onSaveReflection = onSaveReflection,
-                        onDismissCompletedFocus = onDismissCompletedFocus,
-                        onSaveTimeBlock = onSaveTimeBlock,
-                        onToggleTimeBlock = onToggleTimeBlock,
-                        onSkipTimeBlockToday = onSkipTimeBlockToday,
-                        onDeleteTimeBlock = onDeleteTimeBlock,
-                        onMarkScheduleCompleted = onMarkScheduleCompleted
-                    )
-
-                    AnchorTab.YOU -> YouTab(
-                        uiState = uiState,
-                        onOpenWeeklyRecap = onOpenWeeklyRecap,
+                        onOpenAddApp = onOpenAddApp,
                         onReplayRealityCheck = onReplayRealityCheck,
                         onSetReclaimGoal = onSetReclaimGoal,
                         onSetComparisonUnit = onSetComparisonUnit,
@@ -394,8 +378,60 @@ internal fun MainScreenContent(
                         onToggleInspector = onToggleInspector,
                         onExportData = onExportData,
                         onClearHistory = onClearHistory,
-                        onResetAnchor = onResetAnchor
+                        onResetAnchor = onResetAnchor,
+                        onOpenPlanTab = { onSelectTab(AnchorTab.PLAN) },
+                        onOpenFocusTab = { onSelectTab(AnchorTab.FOCUS) }
                     )
+                }
+            } else {
+                Crossfade(
+                    targetState = selectedTab,
+                    animationSpec = tween(durationMillis = 180),
+                    modifier = Modifier
+                        .widthIn(max = 600.dp)
+                        .fillMaxSize(),
+                    label = "tabCrossfade"
+                ) { tab ->
+                    when (tab) {
+                        AnchorTab.HOME -> HomeTab(
+                            uiState = uiState,
+                            onToggleMaster = onToggleMaster,
+                            onEditAppRule = onEditAppRule,
+                            onResetCircuit = onResetCircuit,
+                            onStartScheduledFocus = onStartScheduledFocus,
+                            onOpenFocusTab = { onSelectTab(AnchorTab.FOCUS) },
+                            onOpenPlanTab = { onSelectTab(AnchorTab.PLAN) },
+                            onOpenMeTab = { onSelectTab(AnchorTab.ME) },
+                            onOpenSettings = onOpenSettings
+                        )
+
+                        AnchorTab.FOCUS -> FocusTab(
+                            uiState = uiState,
+                            onStartFocus = onStartFocus,
+                            onTogglePauseFocus = onTogglePauseFocus,
+                            onFinishStopwatch = onFinishStopwatch,
+                            onEndFocusEarly = onEndFocusEarly,
+                            onSaveReflection = onSaveReflection,
+                            onDismissCompletedFocus = onDismissCompletedFocus
+                        )
+
+                        AnchorTab.PLAN -> PlanTab(
+                            uiState = uiState,
+                            onStartScheduledFocus = onStartScheduledFocus,
+                            onOpenFocusTab = { onSelectTab(AnchorTab.FOCUS) },
+                            onSaveTimeBlock = onSaveTimeBlock,
+                            onToggleTimeBlock = onToggleTimeBlock,
+                            onSkipTimeBlockToday = onSkipTimeBlockToday,
+                            onDeleteTimeBlock = onDeleteTimeBlock,
+                            onMarkScheduleCompleted = onMarkScheduleCompleted
+                        )
+
+                        AnchorTab.ME -> MeTab(
+                            uiState = uiState,
+                            onOpenSettings = onOpenSettings,
+                            onOpenWeeklyRecap = onOpenWeeklyRecap
+                        )
+                    }
                 }
             }
         }
@@ -459,7 +495,7 @@ private fun MainScreenLightPreview() {
 private fun PreviewHost() {
     MainScreenContent(
         uiState = previewUiState(),
-        selectedTab = AnchorTab.TODAY,
+        selectedTab = AnchorTab.HOME,
         onSelectTab = {},
         onToggleMaster = {},
         onPauseProtection = {},

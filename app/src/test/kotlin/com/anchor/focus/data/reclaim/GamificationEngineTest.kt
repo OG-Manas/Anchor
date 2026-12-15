@@ -140,4 +140,61 @@ class GamificationEngineTest {
         assertTrue(snap.badges.first { it.id == "streak_3" }.unlocked)
         assertTrue(snap.badges.first { it.id == "mindful_10" }.unlocked)
     }
+
+    @Test
+    fun `prevents duplicate XP and coins when scheduled block is linked to a completed focus session`() {
+        val today = LocalDate.of(2026, 12, 15)
+        val todayKey = today.toString()
+        val linkedSession = CompletedFocusSessionEntity(
+            id = 42L,
+            dateKey = todayKey,
+            startMillis = 1_000L,
+            endMillis = 1_501_000L,
+            plannedMinutes = 25,
+            actualSeconds = 1_500, // 25 XP + 10 coins
+            modeName = "STUDY",
+            completed = true,
+            scheduleId = 7L,
+            scheduleName = "Morning Study"
+        )
+        // Even if duplicate block logs existed for the same (scheduleId, dateKey), only one +10 XP adherence bonus applies
+        val linkedBlocks = listOf(
+            ScheduleBlockLogEntity(
+                id = 1L,
+                scheduleId = 7L,
+                dateKey = todayKey,
+                scheduleName = "Morning Study",
+                blockType = "STUDY",
+                plannedStartMinuteOfDay = 540,
+                plannedEndMinuteOfDay = 600,
+                status = ScheduleBlockStatus.COMPLETED,
+                recordedAtMillis = 1_501_000L,
+                completedFocusSessionId = 42L
+            ),
+            ScheduleBlockLogEntity(
+                id = 2L,
+                scheduleId = 7L,
+                dateKey = todayKey,
+                scheduleName = "Morning Study",
+                blockType = "STUDY",
+                plannedStartMinuteOfDay = 540,
+                plannedEndMinuteOfDay = 600,
+                status = ScheduleBlockStatus.COMPLETED,
+                recordedAtMillis = 1_501_000L,
+                completedFocusSessionId = 42L
+            )
+        )
+
+        val snap = GamificationEngine.computeSnapshot(
+            focusSessions = listOf(linkedSession),
+            interventions = emptyList(),
+            scheduleBlockLogs = linkedBlocks,
+            today = today
+        )
+
+        // 25 XP (session) + 10 XP (single linked adherence bonus) = 35 XP, 10 coins (no extra block coins)
+        assertEquals(35, snap.totalXp)
+        assertEquals(10, snap.totalCoins)
+        assertEquals(1, snap.dailyStreakDays)
+    }
 }

@@ -46,6 +46,7 @@ class AnchorDatabaseMigrationTest {
             AnchorDatabase.MIGRATION_3_4.migrate(db)
             AnchorDatabase.MIGRATION_4_5.migrate(db)
             AnchorDatabase.MIGRATION_5_6.migrate(db)
+            AnchorDatabase.MIGRATION_6_7.migrate(db)
 
             // Verify existing data survived intact
             assertEquals(1, db.scalarInt("SELECT COUNT(*) FROM app_rules WHERE packageName = 'com.instagram.android'"))
@@ -238,6 +239,12 @@ class AnchorDatabaseMigrationTest {
                 "INSERT INTO `schedule_block_logs` (`scheduleId`, `dateKey`, `scheduleName`, `blockType`, `plannedStartMinuteOfDay`, `plannedEndMinuteOfDay`, `status`, `recordedAtMillis`) VALUES (1, '2026-12-15', 'Morning Study', 'STUDY', 540, 660, 'COMPLETED', 10000)"
             )
             assertEquals(1, db.scalarInt("SELECT COUNT(*) FROM schedule_block_logs WHERE status = 'COMPLETED'"))
+
+            AnchorDatabase.MIGRATION_6_7.migrate(db)
+            db.execSQL(
+                "INSERT INTO `completed_focus_sessions` (`dateKey`, `startMillis`, `endMillis`, `plannedMinutes`, `actualSeconds`, `modeName`, `completed`, `reflection`, `estimatedReclaimedSeconds`, `timerStyle`, `subject`, `taskName`, `interruptionCount`, `scheduleId`, `scheduleName`) VALUES ('2026-12-15', 1000, 1501000, 25, 1500, 'STUDY', 1, '', 1500, 'COUNTDOWN', 'Study Block', 'Morning Study', 0, 1, 'Morning Study')"
+            )
+            assertEquals(1, db.scalarInt("SELECT scheduleId FROM completed_focus_sessions WHERE scheduleName = 'Morning Study'"))
         }
     }
 

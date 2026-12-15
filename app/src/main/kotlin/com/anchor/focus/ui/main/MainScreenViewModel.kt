@@ -130,6 +130,29 @@ data class DashboardUiState(
             !permissions.allCoreGranted || !monitorState.foregroundServiceRunning -> ProtectionStatus.NEEDS_ATTENTION
             else -> ProtectionStatus.ACTIVE
         }
+
+    val distractingAppTimeMillis: Long
+        get() = distractingApps.sumOf { it.foregroundMillis }
+
+    fun todayScheduledBlocks(now: ZonedDateTime = ZonedDateTime.now()): List<FocusSessionEntity> {
+        val today = now.toLocalDate()
+        val todayKey = today.toString()
+        return scheduledBlocks
+            .filter { it.isEnabled && ScheduleEngine.isScheduledOnDay(it.daysMask, today.dayOfWeek) && it.skippedDateKey != todayKey }
+            .sortedBy { ScheduleEngine.startMinuteOfDay(it) }
+    }
+
+    fun upcomingScheduledBlock(now: ZonedDateTime = ZonedDateTime.now()): FocusSessionEntity? {
+        activeScheduledBlock?.let { return it }
+        val nowMin = now.hour * 60 + now.minute
+        return todayScheduledBlocks(now).firstOrNull { ScheduleEngine.startMinuteOfDay(it) >= nowMin }
+    }
+
+    fun completedPlannedTodayCount(todayKey: String = LocalDate.now().toString()): Int {
+        return scheduleBlockLogs.count {
+            it.dateKey == todayKey && it.status == ScheduleBlockStatus.COMPLETED
+        }
+    }
 }
 
 class MainScreenViewModel(application: Application) : AndroidViewModel(application) {
@@ -421,13 +444,46 @@ class MainScreenViewModel(application: Application) : AndroidViewModel(applicati
     }
 
     // --- Focus Timer Engine ---
+    fun startFocusFromSchedule(schedule: FocusSessionEntity) {
+        val blockType = ScheduleBlockType.fromRaw(schedule.blockType)
+        val mode = when (blockType) {
+            ScheduleBlockType.STUDY -> FocusMode.STUDY
+            ScheduleBlockType.DEEP_FOCUS, ScheduleBlockType.BEDTIME -> FocusMode.DEEP_FOCUS
+            ScheduleBlockType.BREAK -> FocusMode.REST
+        }
+        val startMin = ScheduleEngine.startMinuteOfDay(schedule)
+        val endMin = ScheduleEngine.endMinuteOfDay(schedule)
+        val rawDuration = if (endMin > startMin) endMin - startMin else (24 * 60 - startMin) + endMin
+        val durationMinutes = rawDuration.coerceIn(5, 180)
+        val customPkgs = ScheduleEngine.restrictedPackages(schedule)
+        val targetPkgs = if (!mode.restrictsApps) {
+            emptySet()
+        } else if (customPkgs.isNotEmpty()) {
+            customPkgs
+        } else {
+            uiState.value.distractingApps.map { it.packageName }.toSet()
+        }
+        startFocusSession(
+            mode = mode,
+            timerStyle = FocusTimerStyle.COUNTDOWN,
+            durationMinutes = durationMinutes,
+            subject = blockType.title,
+            taskName = schedule.name,
+            restrictedPackages = targetPkgs,
+            scheduleId = schedule.id,
+            scheduleName = schedule.name
+        )
+    }
+
     fun startFocusSession(
         mode: FocusMode,
         timerStyle: FocusTimerStyle = FocusTimerStyle.COUNTDOWN,
         durationMinutes: Int = 25,
         subject: String = "",
         taskName: String = "",
-        restrictedPackages: Set<String> = emptySet()
+        restrictedPackages: Set<String> = emptySet(),
+        scheduleId: Long? = null,
+        scheduleName: String = ""
     ) {
         val isStopwatch = timerStyle == FocusTimerStyle.STOPWATCH
         val mins = if (isStopwatch) 0 else durationMinutes.coerceIn(1, 180)
@@ -447,7 +503,9 @@ class MainScreenViewModel(application: Application) : AndroidViewModel(applicati
             pausedRemainingSeconds = if (isStopwatch) 0 else mins * 60,
             accumulatedPausedSeconds = 0,
             interruptionCount = 0,
-            restrictedPackages = if (mode.restrictsApps) restrictedPackages else emptySet()
+            restrictedPackages = if (mode.restrictsApps) restrictedPackages else emptySet(),
+            scheduleId = scheduleId,
+            scheduleName = scheduleName.trim()
         )
         _lastCompletedFocus.value = null
         viewModelScope.launch {
@@ -545,11 +603,34 @@ class MainScreenViewModel(application: Application) : AndroidViewModel(applicati
                 timerStyle = active.timerStyle.name,
                 subject = active.subject,
                 taskName = active.taskName,
-                interruptionCount = active.interruptionCount
+                interruptionCount = active.interruptionCount,
+                scheduleId = active.scheduleId,
+                scheduleName = active.scheduleName
             )
             val rowId = dao.insertCompletedFocusSession(entity)
             lastSaved = entity.copy(id = rowId)
         }
+        val linkedScheduleId = active.scheduleId
+        if (completed && actualSecs >= 300 && linkedScheduleId != null && linkedScheduleId > 0L) {
+            val schedule = uiState.value.scheduledBlocks.firstOrNull { it.id == linkedScheduleId }
+            val dateKey = lastSaved?.dateKey ?: todayKey
+            val existingLog = dao.getScheduleBlockLog(linkedScheduleId, dateKey)
+            dao.upsertScheduleBlockLog(
+                ScheduleBlockLogEntity(
+                    id = existingLog?.id ?: 0L,
+                    scheduleId = linkedScheduleId,
+                    dateKey = dateKey,
+                    scheduleName = schedule?.name ?: active.scheduleName.ifBlank { "Planned Activity" },
+                    blockType = schedule?.blockType ?: ScheduleBlockType.STUDY.name,
+                    plannedStartMinuteOfDay = schedule?.let { ScheduleEngine.startMinuteOfDay(it) } ?: 0,
+                    plannedEndMinuteOfDay = schedule?.let { ScheduleEngine.endMinuteOfDay(it) } ?: 0,
+                    status = ScheduleBlockStatus.COMPLETED,
+                    recordedAtMillis = nowMillis,
+                    completedFocusSessionId = lastSaved?.id
+                )
+            )
+        }
+        reconcileScheduledBlocks()
         _lastCompletedFocus.value = lastSaved
     }
 
