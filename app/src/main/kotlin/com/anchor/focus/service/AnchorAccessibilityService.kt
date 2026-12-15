@@ -10,6 +10,7 @@ import android.view.accessibility.AccessibilityEvent
 import com.anchor.focus.AnchorApplication
 import com.anchor.focus.core.security.SafetyGuard
 import com.anchor.focus.data.local.AppRuleEntity
+import com.anchor.focus.data.local.FocusSessionEntity
 import com.anchor.focus.data.local.InterventionLogEntity
 import com.anchor.focus.data.local.InterventionTypes
 import com.anchor.focus.data.preferences.AnchorSettings
@@ -24,6 +25,7 @@ import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import java.time.LocalDate
+import java.time.ZonedDateTime
 import java.util.concurrent.ConcurrentHashMap
 
 /**
@@ -47,6 +49,9 @@ class AnchorAccessibilityService : AccessibilityService() {
 
     @Volatile
     private var appRulesByPackage: Map<String, AppRuleEntity> = emptyMap()
+
+    @Volatile
+    private var scheduledBlocks: List<FocusSessionEntity> = emptyList()
 
     @Volatile
     private var lastPackage: String? = null
@@ -114,6 +119,11 @@ class AnchorAccessibilityService : AccessibilityService() {
                 appRulesByPackage = rules.associateBy { it.packageName }
             }
         }
+        serviceScope.launch {
+            app.database.anchorDao().observeFocusSessions().collectLatest { sessions ->
+                scheduledBlocks = sessions
+            }
+        }
 
         startTicker(app)
     }
@@ -156,7 +166,9 @@ class AnchorAccessibilityService : AccessibilityService() {
                 if (!isShortFormWatchlist) {
                     currentlyInShortForm = false
                 }
-                if (!handleFocusRestriction(pkg, settings, now)) {
+                if (!handleFocusRestriction(pkg, settings, now) &&
+                    !handleScheduledBlockRestriction(pkg, settings)
+                ) {
                     handleBePresentRule(pkg, settings)
                 }
             }
@@ -222,6 +234,41 @@ class AnchorAccessibilityService : AccessibilityService() {
                 badgeText = "ANCHOR \u2022 ${focus.mode.title.uppercase()}",
                 headline = "In Focus Mode",
                 subtitle = "$appName is paused during your ${focus.mode.title} session ($timeNote).",
+                allowTimeBoxedUnlocks = false,
+                isDarkTheme = isDarkOverlay(settings),
+                onUnlockMinutes = {},
+                onGoBack = {
+                    performGlobalAction(GLOBAL_ACTION_HOME)
+                }
+            )
+        }
+        return true
+    }
+
+    private fun handleScheduledBlockRestriction(pkg: String, settings: AnchorSettings): Boolean {
+        val activeBlock = ScheduleEngine.findActiveBlock(scheduledBlocks, ZonedDateTime.now()) ?: return false
+        val blockType = ScheduleBlockType.fromRaw(activeBlock.blockType)
+        if (!blockType.restrictsApps) return false
+
+        val customPkgs = ScheduleEngine.restrictedPackages(activeBlock)
+        val isTargeted = if (customPkgs.isNotEmpty()) {
+            customPkgs.contains(pkg)
+        } else {
+            val rule = appRulesByPackage[pkg]
+            val hasActiveRule = rule != null &&
+                (rule.isBlocked || rule.dailyLimitMinutes > 0 || rule.breathingDelaySeconds > 0)
+            hasActiveRule || ruleEngine.isShortFormWatchlistPackage(pkg)
+        }
+        if (!isTargeted) return false
+
+        val endStr = ScheduleEngine.formatMinuteOfDay(ScheduleEngine.endMinuteOfDay(activeBlock))
+        val appName = appRulesByPackage[pkg]?.appName ?: pkg.substringAfterLast('.')
+        mainHandler.post {
+            if (overlayManager.isShowing()) return@post
+            overlayManager.showTimeBoxedPrompt(
+                badgeText = "ANCHOR \u2022 ${blockType.title.uppercase()}",
+                headline = "Scheduled: ${activeBlock.name}",
+                subtitle = "$appName is paused until $endStr during your ${blockType.title}.",
                 allowTimeBoxedUnlocks = false,
                 isDarkTheme = isDarkOverlay(settings),
                 onUnlockMinutes = {},

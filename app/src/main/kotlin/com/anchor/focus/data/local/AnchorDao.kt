@@ -44,6 +44,25 @@ interface AnchorDao {
     @Query("DELETE FROM focus_sessions WHERE id = :id")
     suspend fun deleteFocusSession(id: Long)
 
+    @Query("DELETE FROM focus_sessions")
+    suspend fun clearAllFocusSchedules()
+
+    // --- Schedule Block Completion & Missed-Block Logs ---
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertScheduleBlockLog(log: ScheduleBlockLogEntity): Long
+
+    @Query("SELECT * FROM schedule_block_logs WHERE scheduleId = :scheduleId AND dateKey = :dateKey LIMIT 1")
+    suspend fun getScheduleBlockLog(scheduleId: Long, dateKey: String): ScheduleBlockLogEntity?
+
+    @Query("SELECT * FROM schedule_block_logs WHERE dateKey BETWEEN :startDateKey AND :endDateKey ORDER BY dateKey DESC, plannedStartMinuteOfDay DESC")
+    fun observeScheduleBlockLogsBetween(startDateKey: String, endDateKey: String): Flow<List<ScheduleBlockLogEntity>>
+
+    @Query("SELECT * FROM schedule_block_logs ORDER BY dateKey DESC, plannedStartMinuteOfDay DESC")
+    fun observeAllScheduleBlockLogs(): Flow<List<ScheduleBlockLogEntity>>
+
+    @Query("DELETE FROM schedule_block_logs")
+    suspend fun clearAllScheduleBlockLogs()
+
     // --- Completed Focus Sessions ---
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertCompletedFocusSession(session: CompletedFocusSessionEntity): Long

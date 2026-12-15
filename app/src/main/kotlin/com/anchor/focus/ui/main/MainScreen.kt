@@ -45,12 +45,15 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation3.runtime.NavKey
 import com.anchor.focus.core.permissions.PermissionHealthChecker
 import com.anchor.focus.core.permissions.PermissionHealthState
+import com.anchor.focus.data.local.FocusSessionEntity
+import com.anchor.focus.data.local.ScheduleBlockLogEntity
 import com.anchor.focus.data.preferences.AnchorSettings
 import com.anchor.focus.data.reclaim.ReclaimCalculator
 import com.anchor.focus.data.usage.AppUsageSummary
 import com.anchor.focus.service.FocusMode
 import com.anchor.focus.service.FocusTimerStyle
 import com.anchor.focus.service.LiveMonitorState
+import com.anchor.focus.service.ScheduleBlockType
 import com.anchor.focus.ui.design.AnchorBottomNavigation
 import com.anchor.focus.ui.design.AnchorNavigationItem
 import com.anchor.focus.ui.theme.AnchorTheme
@@ -136,6 +139,11 @@ fun MainScreen(
         onEndFocusEarly = viewModel::endFocusSessionEarly,
         onSaveReflection = viewModel::saveFocusReflection,
         onDismissCompletedFocus = viewModel::dismissCompletedFocus,
+        onSaveTimeBlock = viewModel::saveTimeBlock,
+        onToggleTimeBlock = viewModel::toggleTimeBlockEnabled,
+        onSkipTimeBlockToday = viewModel::skipTimeBlockToday,
+        onDeleteTimeBlock = viewModel::deleteTimeBlock,
+        onMarkScheduleCompleted = viewModel::markScheduleBlockCompleted,
         onOpenWeeklyRecap = { showWeeklyRecap = true },
         onReplayRealityCheck = viewModel::replayRealityCheck,
         onSetReclaimGoal = viewModel::setDailyReclaimGoalMinutes,
@@ -278,6 +286,11 @@ internal fun MainScreenContent(
     onEndFocusEarly: () -> Unit,
     onSaveReflection: (Long, String) -> Unit,
     onDismissCompletedFocus: () -> Unit,
+    onSaveTimeBlock: (Long, String, ScheduleBlockType, Int, Int, Int, Int, Int, Set<String>, Boolean) -> Unit,
+    onToggleTimeBlock: (FocusSessionEntity) -> Unit,
+    onSkipTimeBlockToday: (FocusSessionEntity) -> Unit,
+    onDeleteTimeBlock: (Long) -> Unit,
+    onMarkScheduleCompleted: (ScheduleBlockLogEntity) -> Unit,
     onOpenWeeklyRecap: () -> Unit,
     onReplayRealityCheck: () -> Unit,
     onSetReclaimGoal: (Int) -> Unit,
@@ -358,7 +371,12 @@ internal fun MainScreenContent(
                         onFinishStopwatch = onFinishStopwatch,
                         onEndFocusEarly = onEndFocusEarly,
                         onSaveReflection = onSaveReflection,
-                        onDismissCompletedFocus = onDismissCompletedFocus
+                        onDismissCompletedFocus = onDismissCompletedFocus,
+                        onSaveTimeBlock = onSaveTimeBlock,
+                        onToggleTimeBlock = onToggleTimeBlock,
+                        onSkipTimeBlockToday = onSkipTimeBlockToday,
+                        onDeleteTimeBlock = onDeleteTimeBlock,
+                        onMarkScheduleCompleted = onMarkScheduleCompleted
                     )
 
                     AnchorTab.YOU -> YouTab(
@@ -462,6 +480,11 @@ private fun PreviewHost() {
         onEndFocusEarly = {},
         onSaveReflection = { _, _ -> },
         onDismissCompletedFocus = {},
+        onSaveTimeBlock = { _, _, _, _, _, _, _, _, _, _ -> },
+        onToggleTimeBlock = {},
+        onSkipTimeBlockToday = {},
+        onDeleteTimeBlock = {},
+        onMarkScheduleCompleted = {},
         onOpenWeeklyRecap = {},
         onReplayRealityCheck = {},
         onSetReclaimGoal = {},

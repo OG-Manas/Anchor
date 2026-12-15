@@ -12,8 +12,11 @@ import com.anchor.focus.core.security.PinThrottlePolicy
 import com.anchor.focus.core.security.SafetyGuard
 import com.anchor.focus.data.local.AppRuleEntity
 import com.anchor.focus.data.local.CompletedFocusSessionEntity
+import com.anchor.focus.data.local.FocusSessionEntity
 import com.anchor.focus.data.local.InterventionLogEntity
 import com.anchor.focus.data.local.PersonalDataExporter
+import com.anchor.focus.data.local.ScheduleBlockLogEntity
+import com.anchor.focus.data.local.ScheduleBlockStatus
 import com.anchor.focus.data.preferences.ActiveFocusState
 import com.anchor.focus.data.preferences.AnchorSettings
 import com.anchor.focus.data.reclaim.ProductivityAnalytics
@@ -25,6 +28,8 @@ import com.anchor.focus.service.FocusMode
 import com.anchor.focus.service.FocusTimerStyle
 import com.anchor.focus.service.LiveMonitorState
 import com.anchor.focus.service.MonitorStateHolder
+import com.anchor.focus.service.ScheduleBlockType
+import com.anchor.focus.service.ScheduleEngine
 import com.anchor.focus.ui.theme.ThemeMode
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -38,6 +43,7 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import java.time.LocalDate
+import java.time.ZonedDateTime
 
 enum class AppRuleMode {
     OFF,
@@ -89,6 +95,9 @@ data class DashboardUiState(
     val focusHistory: List<CompletedFocusSessionEntity> = emptyList(),
     val todayProductivity: ProductivityAnalytics.TodayProductivitySummary = ProductivityAnalytics.summarizeToday(emptyList()),
     val weeklyProductivity: ProductivityAnalytics.WeeklyProductivitySummary = ProductivityAnalytics.summarizeWeekly(emptyList()),
+    val scheduledBlocks: List<FocusSessionEntity> = emptyList(),
+    val activeScheduledBlock: FocusSessionEntity? = null,
+    val scheduleBlockLogs: List<ScheduleBlockLogEntity> = emptyList(),
     val focusRemainingSeconds: Int = 0,
     val lastCompletedFocus: CompletedFocusSessionEntity? = null,
     val showRealityCheckOverride: Boolean = false,
@@ -190,18 +199,32 @@ class MainScreenViewModel(application: Application) : AndroidViewModel(applicati
         _focusRemainingSeconds,
         _lastCompletedFocus,
         _showRealityCheckOverride,
-        _exportedJson
-    ) { remaining, completed, realityOverride, exported ->
-        FocusAndModalExtras(remaining, completed, realityOverride, exported)
+        _exportedJson,
+        dao.observeFocusSessions()
+    ) { remaining, completed, realityOverride, exported, schedules ->
+        FocusAndModalExtras(remaining, completed, realityOverride, exported, schedules)
     }
+
+    private val scheduleLogsFlow = dao.observeScheduleBlockLogsBetween(monthStartKey, todayKey)
 
     val uiState: StateFlow<DashboardUiState> = combine(
         baseStateFlow,
         appCatalogFlow,
         historyFlow,
         uiExtrasFlow,
-        focusUiFlow
-    ) { base, catalog, history, extras, focusModal ->
+        focusUiFlow,
+        scheduleLogsFlow
+    ) { arr ->
+        val base = arr[0] as DashboardUiState
+        @Suppress("UNCHECKED_CAST")
+        val catalog = arr[1] as Triple<List<AppUsageSummary>, List<AppUsageSummary>, Map<String, String>>
+        val history = arr[2] as HistorySnapshot
+        val extras = arr[3] as UiExtras
+        val focusModal = arr[4] as FocusAndModalExtras
+        @Suppress("UNCHECKED_CAST")
+        val blockLogs = arr[5] as List<ScheduleBlockLogEntity>
+        val nowZoned = ZonedDateTime.now()
+        val activeSchedule = ScheduleEngine.findActiveBlock(focusModal.schedules, nowZoned)
         val today = todayKey
         val usageByDate = history.monthUsage.groupBy { it.dateKey }
         val interventionsByDate = history.monthInterventions.groupBy { it.dateKey }
@@ -263,6 +286,9 @@ class MainScreenViewModel(application: Application) : AndroidViewModel(applicati
             focusHistory = history.focusSessions,
             todayProductivity = ProductivityAnalytics.summarizeToday(focusByDate[today].orEmpty()),
             weeklyProductivity = ProductivityAnalytics.summarizeWeekly(history.focusSessions),
+            scheduledBlocks = focusModal.schedules,
+            activeScheduledBlock = activeSchedule,
+            scheduleBlockLogs = blockLogs,
             focusRemainingSeconds = focusModal.remainingSeconds,
             lastCompletedFocus = focusModal.lastCompleted,
             showRealityCheckOverride = focusModal.realityOverride,
@@ -342,6 +368,7 @@ class MainScreenViewModel(application: Application) : AndroidViewModel(applicati
                 MonitorStateHolder.onUsageSynced(System.currentTimeMillis())
             }
             usageStatsHelper.enforceRetentionPolicy(dao)
+            reconcileScheduledBlocks()
             val savedRulePackages = uiState.value.appRulesByPackage.keys
             _topApps.value = if (currentPermissions.usageAccessGranted) {
                 usageStatsHelper.getTodayTopApps(limit = 8, statsByPkg = statsByPkg)
@@ -720,12 +747,114 @@ class MainScreenViewModel(application: Application) : AndroidViewModel(applicati
         viewModelScope.launch { preferences.setComparisonUnit(unit) }
     }
 
+    // --- Time Blocking & Recurring Schedules ---
+    fun saveTimeBlock(
+        id: Long = 0L,
+        name: String,
+        blockType: ScheduleBlockType,
+        startHour: Int,
+        startMinute: Int,
+        endHour: Int,
+        endMinute: Int,
+        daysMask: Int,
+        restrictedPackages: Set<String>,
+        isStrict: Boolean
+    ) {
+        val cleanName = name.trim().ifBlank { blockType.title }
+        val csv = if (blockType.restrictsApps) {
+            restrictedPackages.sorted().joinToString(",")
+        } else {
+            ""
+        }
+        viewModelScope.launch(Dispatchers.IO) {
+            dao.upsertFocusSession(
+                FocusSessionEntity(
+                    id = id,
+                    name = cleanName,
+                    startHour = startHour.coerceIn(0, 23),
+                    startMinute = startMinute.coerceIn(0, 59),
+                    endHour = endHour.coerceIn(0, 23),
+                    endMinute = endMinute.coerceIn(0, 59),
+                    daysMask = if (daysMask == 0) ScheduleEngine.ALL_DAYS_MASK else daysMask,
+                    isEnabled = true,
+                    isStrict = isStrict,
+                    blockType = blockType.name,
+                    restrictedPackagesCsv = csv,
+                    skippedDateKey = ""
+                )
+            )
+            reconcileScheduledBlocks()
+        }
+    }
+
+    fun toggleTimeBlockEnabled(session: FocusSessionEntity) {
+        viewModelScope.launch(Dispatchers.IO) {
+            dao.upsertFocusSession(session.copy(isEnabled = !session.isEnabled))
+            reconcileScheduledBlocks()
+        }
+    }
+
+    fun skipTimeBlockToday(session: FocusSessionEntity) {
+        val today = todayKey
+        viewModelScope.launch(Dispatchers.IO) {
+            dao.upsertFocusSession(session.copy(skippedDateKey = today))
+            dao.upsertScheduleBlockLog(
+                ScheduleBlockLogEntity(
+                    id = dao.getScheduleBlockLog(session.id, today)?.id ?: 0L,
+                    scheduleId = session.id,
+                    dateKey = today,
+                    scheduleName = session.name,
+                    blockType = session.blockType,
+                    plannedStartMinuteOfDay = ScheduleEngine.startMinuteOfDay(session),
+                    plannedEndMinuteOfDay = ScheduleEngine.endMinuteOfDay(session),
+                    status = ScheduleBlockStatus.SKIPPED,
+                    recordedAtMillis = System.currentTimeMillis()
+                )
+            )
+        }
+    }
+
+    fun deleteTimeBlock(id: Long) {
+        viewModelScope.launch(Dispatchers.IO) {
+            dao.deleteFocusSession(id)
+        }
+    }
+
+    fun markScheduleBlockCompleted(log: ScheduleBlockLogEntity) {
+        viewModelScope.launch(Dispatchers.IO) {
+            dao.upsertScheduleBlockLog(
+                log.copy(
+                    status = ScheduleBlockStatus.COMPLETED,
+                    recordedAtMillis = System.currentTimeMillis()
+                )
+            )
+        }
+    }
+
+    private suspend fun reconcileScheduledBlocks() {
+        val schedules = dao.observeFocusSessions().first()
+        val now = ZonedDateTime.now()
+        val weekStart = now.toLocalDate().minusDays(6).toString()
+        val existing = dao.observeScheduleBlockLogsBetween(weekStart, now.toLocalDate().toString()).first()
+        val completed = dao.observeAllCompletedFocusSessions().first()
+        val toInsert = ScheduleEngine.computeLogsToRecord(
+            sessions = schedules,
+            existingLogs = existing,
+            completedFocusSessions = completed,
+            now = now
+        )
+        for (log in toInsert) {
+            dao.upsertScheduleBlockLog(log)
+        }
+    }
+
     // --- Privacy ---
     fun clearUsageHistory() {
         viewModelScope.launch(Dispatchers.IO) {
             dao.clearAllUsageLogs()
             dao.clearAllInterventions()
             dao.clearAllFocusHistory()
+            dao.clearAllScheduleBlockLogs()
             refreshHealthAndUsage()
         }
     }
@@ -737,12 +866,14 @@ class MainScreenViewModel(application: Application) : AndroidViewModel(applicati
             val usage = dao.observeAllUsageLogs().first()
             val interventions = dao.observeAllInterventions().first()
             val focus = dao.observeAllCompletedFocusSessions().first()
+            val blockLogs = dao.observeAllScheduleBlockLogs().first()
             _exportedJson.value = PersonalDataExporter.buildExportJson(
                 settings = state.settings,
                 rules = rules,
                 usageLogs = usage,
                 interventions = interventions,
-                focusSessions = focus
+                focusSessions = focus,
+                scheduleBlockLogs = blockLogs
             )
         }
     }
@@ -757,6 +888,8 @@ class MainScreenViewModel(application: Application) : AndroidViewModel(applicati
             dao.clearAllUsageLogs()
             dao.clearAllInterventions()
             dao.clearAllFocusHistory()
+            dao.clearAllFocusSchedules()
+            dao.clearAllScheduleBlockLogs()
             preferences.resetAllPreferences()
             refreshHealthAndUsage()
         }
@@ -803,7 +936,8 @@ class MainScreenViewModel(application: Application) : AndroidViewModel(applicati
         val remainingSeconds: Int,
         val lastCompleted: CompletedFocusSessionEntity?,
         val realityOverride: Boolean,
-        val exportedJson: String?
+        val exportedJson: String?,
+        val schedules: List<FocusSessionEntity>
     )
 
     private data class UiExtras(

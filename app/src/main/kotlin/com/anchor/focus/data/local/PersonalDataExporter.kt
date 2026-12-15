@@ -14,7 +14,8 @@ object PersonalDataExporter {
         rules: List<AppRuleEntity>,
         usageLogs: List<UsageLogEntity>,
         interventions: List<InterventionLogEntity>,
-        focusSessions: List<CompletedFocusSessionEntity>
+        focusSessions: List<CompletedFocusSessionEntity>,
+        scheduleBlockLogs: List<ScheduleBlockLogEntity> = emptyList()
     ): String {
         val root = JSONObject()
         root.put("exportedAtMillis", System.currentTimeMillis())
@@ -98,6 +99,22 @@ object PersonalDataExporter {
                             put("interruptionCount", f.interruptionCount)
                             put("completed", f.completed)
                             put("reflection", f.reflection)
+                        }
+                    )
+                }
+            }
+        )
+
+        root.put(
+            "scheduleBlockHistory",
+            JSONArray().apply {
+                scheduleBlockLogs.forEach { b ->
+                    put(
+                        JSONObject().apply {
+                            put("dateKey", b.dateKey)
+                            put("scheduleName", b.scheduleName)
+                            put("blockType", b.blockType)
+                            put("status", b.status)
                         }
                     )
                 }

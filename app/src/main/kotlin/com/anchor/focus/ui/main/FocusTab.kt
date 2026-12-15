@@ -23,6 +23,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -37,10 +38,16 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.anchor.focus.data.local.CompletedFocusSessionEntity
+import com.anchor.focus.data.local.FocusSessionEntity
+import com.anchor.focus.data.local.ScheduleBlockLogEntity
+import com.anchor.focus.data.local.ScheduleBlockStatus
 import com.anchor.focus.service.FocusMode
 import com.anchor.focus.service.FocusSubjects
 import com.anchor.focus.service.FocusTimerStyle
+import com.anchor.focus.service.ScheduleBlockType
+import com.anchor.focus.service.ScheduleEngine
 import com.anchor.focus.ui.design.AnchorCard
+import java.time.LocalDate
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -51,7 +58,12 @@ internal fun FocusTab(
     onFinishStopwatch: () -> Unit,
     onEndFocusEarly: () -> Unit,
     onSaveReflection: (Long, String) -> Unit,
-    onDismissCompletedFocus: () -> Unit
+    onDismissCompletedFocus: () -> Unit,
+    onSaveTimeBlock: (Long, String, ScheduleBlockType, Int, Int, Int, Int, Int, Set<String>, Boolean) -> Unit,
+    onToggleTimeBlock: (FocusSessionEntity) -> Unit,
+    onSkipTimeBlockToday: (FocusSessionEntity) -> Unit,
+    onDeleteTimeBlock: (Long) -> Unit,
+    onMarkScheduleCompleted: (ScheduleBlockLogEntity) -> Unit
 ) {
     val activeFocus = uiState.settings.activeFocusState
     val completedSession = uiState.lastCompletedFocus
@@ -90,6 +102,8 @@ internal fun FocusTab(
     var taskNameInput by rememberSaveable { mutableStateOf("") }
     var showCustomDurationDialog by remember { mutableStateOf(false) }
     var showCustomSubjectDialog by remember { mutableStateOf(false) }
+    var editingTimeBlock by remember { mutableStateOf<FocusSessionEntity?>(null) }
+    var showCreateTimeBlockDialog by remember { mutableStateOf(false) }
 
     val availableDistracting = uiState.distractingApps.ifEmpty { uiState.topApps }
     var selectedPackages by remember(availableDistracting.size) {
@@ -499,6 +513,224 @@ internal fun FocusTab(
             }
         }
 
+        if (uiState.activeScheduledBlock != null) {
+            item(key = "active_scheduled_block") {
+                val activeBlock = uiState.activeScheduledBlock
+                val blockType = ScheduleBlockType.fromRaw(activeBlock.blockType)
+                val endLabel = ScheduleEngine.formatMinuteOfDay(ScheduleEngine.endMinuteOfDay(activeBlock))
+                AnchorCard {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(18.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            Text(
+                                text = "ACTIVE SCHEDULE \u2022 ${blockType.title.uppercase()}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                            Text(
+                                text = activeBlock.name,
+                                style = MaterialTheme.typography.titleMedium,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Text(
+                                text = if (blockType.restrictsApps) {
+                                    "Distracting apps paused until $endLabel"
+                                } else {
+                                    "Rest window active until $endLabel"
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        TextButton(onClick = { onSkipTimeBlockToday(activeBlock) }) {
+                            Text("Skip Today")
+                        }
+                    }
+                }
+            }
+        }
+
+        item(key = "time_blocking_schedules") {
+            val todayKey = LocalDate.now().toString()
+            AnchorCard {
+                Column(
+                    modifier = Modifier.padding(18.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "TIME BLOCKING & SCHEDULES",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Text(
+                                text = "Recurring study, break & bedtime blocks",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        OutlinedButton(onClick = { showCreateTimeBlockDialog = true }) {
+                            Text("+ Add Block")
+                        }
+                    }
+
+                    if (uiState.scheduledBlocks.isEmpty()) {
+                        Text(
+                            text = "No time blocks yet. Add a recurring Study, Deep Focus, Break, or Bedtime schedule.",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    } else {
+                        uiState.scheduledBlocks.forEachIndexed { idx, block ->
+                            val type = ScheduleBlockType.fromRaw(block.blockType)
+                            val startStr = ScheduleEngine.formatMinuteOfDay(ScheduleEngine.startMinuteOfDay(block))
+                            val endStr = ScheduleEngine.formatMinuteOfDay(ScheduleEngine.endMinuteOfDay(block))
+                            val daysStr = ScheduleEngine.formatDaysMask(block.daysMask)
+                            val isSkippedToday = block.skippedDateKey == todayKey
+
+                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = block.name,
+                                            style = MaterialTheme.typography.titleMedium,
+                                            color = MaterialTheme.colorScheme.onSurface
+                                        )
+                                        Text(
+                                            text = "${type.title} \u2022 $startStr\u2013$endStr \u2022 $daysStr",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                        if (isSkippedToday) {
+                                            Text(
+                                                text = "Skipped today",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.primary
+                                            )
+                                        }
+                                    }
+                                    Switch(
+                                        checked = block.isEnabled,
+                                        onCheckedChange = { onToggleTimeBlock(block) }
+                                    )
+                                }
+                                Row(
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    if (block.isEnabled && !isSkippedToday) {
+                                        TextButton(onClick = { onSkipTimeBlockToday(block) }) {
+                                            Text("Skip Today")
+                                        }
+                                    }
+                                    TextButton(onClick = { editingTimeBlock = block }) {
+                                        Text("Edit")
+                                    }
+                                    TextButton(onClick = { onDeleteTimeBlock(block.id) }) {
+                                        Text("Delete")
+                                    }
+                                }
+                            }
+                            if (idx < uiState.scheduledBlocks.lastIndex) {
+                                HorizontalDivider(
+                                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        if (uiState.scheduleBlockLogs.isNotEmpty()) {
+            item(key = "schedule_block_history") {
+                val recentLogs = uiState.scheduleBlockLogs.take(6)
+                val completedCount = uiState.scheduleBlockLogs.count { it.status == ScheduleBlockStatus.COMPLETED }
+                val missedCount = uiState.scheduleBlockLogs.count { it.status == ScheduleBlockStatus.MISSED }
+                AnchorCard {
+                    Column(
+                        modifier = Modifier.padding(18.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "SCHEDULE HISTORY",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Text(
+                                text = "$completedCount completed \u00B7 $missedCount missed",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        recentLogs.forEachIndexed { idx, log ->
+                            val startStr = ScheduleEngine.formatMinuteOfDay(log.plannedStartMinuteOfDay)
+                            val endStr = ScheduleEngine.formatMinuteOfDay(log.plannedEndMinuteOfDay)
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = log.scheduleName,
+                                        style = MaterialTheme.typography.titleSmall,
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                    Text(
+                                        text = "${log.dateKey} \u2022 $startStr\u2013$endStr",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                if (log.status == ScheduleBlockStatus.MISSED) {
+                                    TextButton(onClick = { onMarkScheduleCompleted(log) }) {
+                                        Text("Missed \u00B7 Mark Done")
+                                    }
+                                } else {
+                                    Text(
+                                        text = log.status.lowercase().replaceFirstChar { it.uppercase() },
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = if (log.status == ScheduleBlockStatus.COMPLETED) {
+                                            MaterialTheme.colorScheme.primary
+                                        } else {
+                                            MaterialTheme.colorScheme.onSurfaceVariant
+                                        }
+                                    )
+                                }
+                            }
+                            if (idx < recentLogs.lastIndex) {
+                                HorizontalDivider(
+                                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
         if (uiState.focusHistory.isNotEmpty()) {
             item(key = "focus_history") {
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -634,6 +866,22 @@ internal fun FocusTab(
                 TextButton(onClick = { showCustomSubjectDialog = false }) {
                     Text("Cancel")
                 }
+            }
+        )
+    }
+
+    if (showCreateTimeBlockDialog || editingTimeBlock != null) {
+        TimeBlockEditorDialog(
+            initial = editingTimeBlock,
+            availableApps = availableDistracting,
+            onDismiss = {
+                showCreateTimeBlockDialog = false
+                editingTimeBlock = null
+            },
+            onSave = { id, name, type, startH, startM, endH, endM, daysMask, restrictedPkgs, isStrict ->
+                onSaveTimeBlock(id, name, type, startH, startM, endH, endM, daysMask, restrictedPkgs, isStrict)
+                showCreateTimeBlockDialog = false
+                editingTimeBlock = null
             }
         )
     }
@@ -857,4 +1105,192 @@ private fun FocusCompleteScreen(
             }
         }
     }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun TimeBlockEditorDialog(
+    initial: FocusSessionEntity?,
+    availableApps: List<com.anchor.focus.data.usage.AppUsageSummary>,
+    onDismiss: () -> Unit,
+    onSave: (Long, String, ScheduleBlockType, Int, Int, Int, Int, Int, Set<String>, Boolean) -> Unit
+) {
+    var name by remember { mutableStateOf(initial?.name ?: "Morning Study") }
+    var blockType by remember {
+        mutableStateOf(
+            initial?.let { ScheduleBlockType.fromRaw(it.blockType) } ?: ScheduleBlockType.STUDY
+        )
+    }
+    var startHour by remember { mutableStateOf(initial?.startHour?.toString()?.padStart(2, '0') ?: "09") }
+    var startMin by remember { mutableStateOf(initial?.startMinute?.toString()?.padStart(2, '0') ?: "00") }
+    var endHour by remember { mutableStateOf(initial?.endHour?.toString()?.padStart(2, '0') ?: "11") }
+    var endMin by remember { mutableStateOf(initial?.endMinute?.toString()?.padStart(2, '0') ?: "00") }
+    var daysMask by remember { mutableStateOf(initial?.daysMask ?: ScheduleEngine.WEEKDAYS_MASK) }
+    var selectedPackages by remember {
+        mutableStateOf(
+            initial?.let { ScheduleEngine.restrictedPackages(it) }
+                ?: availableApps.map { it.packageName }.toSet()
+        )
+    }
+
+    val sh = startHour.toIntOrNull()
+    val sm = startMin.toIntOrNull()
+    val eh = endHour.toIntOrNull()
+    val em = endMin.toIntOrNull()
+    val timesValid = sh != null && sh in 0..23 &&
+        sm != null && sm in 0..59 &&
+        eh != null && eh in 0..23 &&
+        em != null && em in 0..59 &&
+        (sh * 60 + sm) != (eh * 60 + em)
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = MaterialTheme.colorScheme.surface,
+        title = { Text(if (initial == null) "New Time Block" else "Edit Time Block") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                OutlinedTextField(
+                    value = name,
+                    onValueChange = { if (it.length <= 40) name = it },
+                    label = { Text("Block name") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    ScheduleBlockType.entries.forEach { type ->
+                        FilterChip(
+                            selected = blockType == type,
+                            onClick = {
+                                blockType = type
+                                if (type == ScheduleBlockType.BEDTIME && initial == null) {
+                                    name = "Bedtime Wind-Down"
+                                    startHour = "22"
+                                    startMin = "30"
+                                    endHour = "06"
+                                    endMin = "30"
+                                    daysMask = ScheduleEngine.ALL_DAYS_MASK
+                                } else if (type == ScheduleBlockType.BREAK && initial == null) {
+                                    name = "Rest Break"
+                                }
+                            },
+                            label = { Text(type.title) }
+                        )
+                    }
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    OutlinedTextField(
+                        value = startHour,
+                        onValueChange = { v -> if (v.length <= 2 && v.all { it.isDigit() }) startHour = v },
+                        label = { Text("Start H") },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        modifier = Modifier.weight(1f)
+                    )
+                    OutlinedTextField(
+                        value = startMin,
+                        onValueChange = { v -> if (v.length <= 2 && v.all { it.isDigit() }) startMin = v },
+                        label = { Text("Start M") },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        modifier = Modifier.weight(1f)
+                    )
+                    OutlinedTextField(
+                        value = endHour,
+                        onValueChange = { v -> if (v.length <= 2 && v.all { it.isDigit() }) endHour = v },
+                        label = { Text("End H") },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        modifier = Modifier.weight(1f)
+                    )
+                    OutlinedTextField(
+                        value = endMin,
+                        onValueChange = { v -> if (v.length <= 2 && v.all { it.isDigit() }) endMin = v },
+                        label = { Text("End M") },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    val dayLabels = listOf("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
+                    dayLabels.forEachIndexed { idx, label ->
+                        val bit = 1 shl idx
+                        val active = (daysMask and bit) != 0
+                        FilterChip(
+                            selected = active,
+                            onClick = { daysMask = daysMask xor bit },
+                            label = { Text(label) }
+                        )
+                    }
+                }
+
+                if (blockType.restrictsApps && availableApps.isNotEmpty()) {
+                    Text(
+                        text = "Paused apps (${selectedPackages.size} selected)",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        availableApps.take(5).forEach { app ->
+                            val included = selectedPackages.contains(app.packageName)
+                            FilterChip(
+                                selected = included,
+                                onClick = {
+                                    selectedPackages = if (included) {
+                                        selectedPackages - app.packageName
+                                    } else {
+                                        selectedPackages + app.packageName
+                                    }
+                                },
+                                label = { Text(app.appName.take(10)) }
+                            )
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = {
+                    if (sh != null && sm != null && eh != null && em != null && (sh * 60 + sm) != (eh * 60 + em)) {
+                        onSave(
+                            initial?.id ?: 0L,
+                            name,
+                            blockType,
+                            sh,
+                            sm,
+                            eh,
+                            em,
+                            daysMask,
+                            selectedPackages,
+                            blockType == ScheduleBlockType.DEEP_FOCUS
+                        )
+                    }
+                },
+                enabled = timesValid && daysMask != 0
+            ) {
+                Text("Save")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Cancel")
+            }
+        }
+    )
 }

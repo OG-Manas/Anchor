@@ -27,7 +27,37 @@ data class FocusSessionEntity(
     val endMinute: Int,
     val daysMask: Int = 0b1111111, // Mon..Sun bitmask
     val isEnabled: Boolean = true,
-    val isStrict: Boolean = false
+    val isStrict: Boolean = false,
+    val blockType: String = "STUDY", // "STUDY", "DEEP_FOCUS", "BREAK", "BEDTIME"
+    val restrictedPackagesCsv: String = "",
+    val skippedDateKey: String = ""
+)
+
+object ScheduleBlockStatus {
+    const val COMPLETED = "COMPLETED"
+    const val MISSED = "MISSED"
+    const val SKIPPED = "SKIPPED"
+    const val IN_PROGRESS = "IN_PROGRESS"
+}
+
+@Entity(
+    tableName = "schedule_block_logs",
+    indices = [
+        Index(value = ["scheduleId", "dateKey"], unique = true),
+        Index(value = ["dateKey"])
+    ]
+)
+data class ScheduleBlockLogEntity(
+    @PrimaryKey(autoGenerate = true)
+    val id: Long = 0,
+    val scheduleId: Long,
+    val dateKey: String,
+    val scheduleName: String,
+    val blockType: String,
+    val plannedStartMinuteOfDay: Int,
+    val plannedEndMinuteOfDay: Int,
+    val status: String, // ScheduleBlockStatus
+    val recordedAtMillis: Long
 )
 
 object InterventionTypes {

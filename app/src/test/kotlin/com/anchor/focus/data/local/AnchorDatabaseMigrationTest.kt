@@ -45,6 +45,7 @@ class AnchorDatabaseMigrationTest {
             AnchorDatabase.MIGRATION_2_3.migrate(db)
             AnchorDatabase.MIGRATION_3_4.migrate(db)
             AnchorDatabase.MIGRATION_4_5.migrate(db)
+            AnchorDatabase.MIGRATION_5_6.migrate(db)
 
             // Verify existing data survived intact
             assertEquals(1, db.scalarInt("SELECT COUNT(*) FROM app_rules WHERE packageName = 'com.instagram.android'"))
@@ -183,6 +184,8 @@ class AnchorDatabaseMigrationTest {
         db.execSQL("DROP TABLE IF EXISTS `intervention_logs`")
         db.execSQL("DROP TABLE IF EXISTS `usage_logs`")
         db.execSQL("DROP TABLE IF EXISTS `completed_focus_sessions`")
+        db.execSQL("DROP TABLE IF EXISTS `focus_sessions`")
+        db.execSQL("CREATE TABLE IF NOT EXISTS `focus_sessions` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `name` TEXT NOT NULL, `startHour` INTEGER NOT NULL, `startMinute` INTEGER NOT NULL, `endHour` INTEGER NOT NULL, `endMinute` INTEGER NOT NULL, `daysMask` INTEGER NOT NULL, `isEnabled` INTEGER NOT NULL, `isStrict` INTEGER NOT NULL)")
         db.execSQL("CREATE TABLE IF NOT EXISTS `usage_logs` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `dateKey` TEXT NOT NULL, `packageName` TEXT NOT NULL, `foregroundMillis` INTEGER NOT NULL, `openCount` INTEGER NOT NULL, `blockedCount` INTEGER NOT NULL, `nightForegroundMillis` INTEGER NOT NULL)")
         db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS `index_usage_logs_dateKey_packageName` ON `usage_logs` (`dateKey`, `packageName`)")
         db.execSQL("CREATE TABLE IF NOT EXISTS `intervention_logs` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `dateKey` TEXT NOT NULL, `timestampMillis` INTEGER NOT NULL, `packageName` TEXT NOT NULL, `appName` TEXT NOT NULL, `interventionType` TEXT NOT NULL, `userLeft` INTEGER NOT NULL, `estimatedSavedSeconds` INTEGER)")
@@ -213,6 +216,28 @@ class AnchorDatabaseMigrationTest {
             )
             assertEquals("Physics", db.queryStrings("SELECT subject FROM completed_focus_sessions WHERE timerStyle = 'STOPWATCH'").single())
             assertEquals(2, db.scalarInt("SELECT interruptionCount FROM completed_focus_sessions WHERE timerStyle = 'STOPWATCH'"))
+        }
+    }
+
+    @Test
+    fun `migration 5 to 6 preserves schedules and adds schedule_block_logs table`() {
+        createMemorySqliteDb().use { db ->
+            applySchemaV4Ddl(db)
+            AnchorDatabase.MIGRATION_4_5.migrate(db)
+            db.execSQL(
+                "INSERT INTO `focus_sessions` VALUES (1, 'Morning Study', 9, 0, 11, 0, 31, 1, 0)"
+            )
+
+            AnchorDatabase.MIGRATION_5_6.migrate(db)
+
+            assertEquals("STUDY", db.queryStrings("SELECT blockType FROM focus_sessions WHERE id = 1").single())
+            assertEquals("", db.queryStrings("SELECT restrictedPackagesCsv FROM focus_sessions WHERE id = 1").single())
+            assertEquals("", db.queryStrings("SELECT skippedDateKey FROM focus_sessions WHERE id = 1").single())
+
+            db.execSQL(
+                "INSERT INTO `schedule_block_logs` (`scheduleId`, `dateKey`, `scheduleName`, `blockType`, `plannedStartMinuteOfDay`, `plannedEndMinuteOfDay`, `status`, `recordedAtMillis`) VALUES (1, '2026-12-15', 'Morning Study', 'STUDY', 540, 660, 'COMPLETED', 10000)"
+            )
+            assertEquals(1, db.scalarInt("SELECT COUNT(*) FROM schedule_block_logs WHERE status = 'COMPLETED'"))
         }
     }
 

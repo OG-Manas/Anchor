@@ -13,9 +13,10 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         FocusSessionEntity::class,
         UsageLogEntity::class,
         InterventionLogEntity::class,
-        CompletedFocusSessionEntity::class
+        CompletedFocusSessionEntity::class,
+        ScheduleBlockLogEntity::class
     ],
-    version = 5,
+    version = 6,
     exportSchema = true
 )
 abstract class AnchorDatabase : RoomDatabase() {
@@ -158,7 +159,42 @@ abstract class AnchorDatabase : RoomDatabase() {
             }
         }
 
-        val ALL_MIGRATIONS = arrayOf(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
+        val MIGRATION_5_6: Migration = object : Migration(5, 6) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "ALTER TABLE `focus_sessions` ADD COLUMN `blockType` TEXT NOT NULL DEFAULT 'STUDY'"
+                )
+                db.execSQL(
+                    "ALTER TABLE `focus_sessions` ADD COLUMN `restrictedPackagesCsv` TEXT NOT NULL DEFAULT ''"
+                )
+                db.execSQL(
+                    "ALTER TABLE `focus_sessions` ADD COLUMN `skippedDateKey` TEXT NOT NULL DEFAULT ''"
+                )
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `schedule_block_logs` (
+                        `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        `scheduleId` INTEGER NOT NULL,
+                        `dateKey` TEXT NOT NULL,
+                        `scheduleName` TEXT NOT NULL,
+                        `blockType` TEXT NOT NULL,
+                        `plannedStartMinuteOfDay` INTEGER NOT NULL,
+                        `plannedEndMinuteOfDay` INTEGER NOT NULL,
+                        `status` TEXT NOT NULL,
+                        `recordedAtMillis` INTEGER NOT NULL
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    "CREATE UNIQUE INDEX IF NOT EXISTS `index_schedule_block_logs_scheduleId_dateKey` ON `schedule_block_logs` (`scheduleId`, `dateKey`)"
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_schedule_block_logs_dateKey` ON `schedule_block_logs` (`dateKey`)"
+                )
+            }
+        }
+
+        val ALL_MIGRATIONS = arrayOf(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6)
 
         fun getInstance(context: Context): AnchorDatabase {
             return INSTANCE ?: synchronized(this) {
