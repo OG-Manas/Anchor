@@ -1,6 +1,7 @@
 package com.anchor.focus.data.local
 
 import com.anchor.focus.data.preferences.AnchorSettings
+import com.anchor.focus.data.reclaim.GamificationEngine
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -118,6 +119,24 @@ object PersonalDataExporter {
                         }
                     )
                 }
+            }
+        )
+
+        val gamification = GamificationEngine.computeSnapshot(
+            focusSessions = focusSessions,
+            interventions = interventions,
+            scheduleBlockLogs = scheduleBlockLogs
+        )
+        root.put(
+            "gamificationSummary",
+            JSONObject().apply {
+                put("level", gamification.level.level)
+                put("levelTitle", gamification.level.title)
+                put("totalXp", gamification.totalXp)
+                put("totalCoins", gamification.totalCoins)
+                put("dailyStreakDays", gamification.dailyStreakDays)
+                put("weeklyConsistencyWeeks", gamification.weeklyConsistencyWeeks)
+                put("unlockedBadges", gamification.unlockedBadgeCount)
             }
         )
         return root.toString(2)

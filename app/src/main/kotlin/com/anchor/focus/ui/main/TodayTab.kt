@@ -1,15 +1,18 @@
 package com.anchor.focus.ui.main
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.QueryStats
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -144,6 +147,56 @@ internal fun TodayTab(
                 isOverGoal = uiState.reclaimOverview.isOverScreenTimeGoal,
                 onSelectGoalMinutes = onSetDailyScreenTimeGoal
             )
+        }
+
+        // C2. Momentum, Streaks & Daily Challenge Summary
+        item(key = "momentum_summary", contentType = "momentum_card") {
+            val g = uiState.gamification
+            val completedChallenges = g.challenges.count { it.completed }
+            AnchorCard(modifier = Modifier.clickable(onClick = onOpenYouTab)) {
+                Column(
+                    modifier = Modifier.padding(AnchorSpacing.lg),
+                    verticalArrangement = Arrangement.spacedBy(AnchorSpacing.sm)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "LVL ${g.level.level} \u2022 ${g.level.title.uppercase()}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                        Text(
+                            text = "${g.totalXp} XP \u2022 ${g.totalCoins} Coins",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    LinearProgressIndicator(
+                        progress = { g.level.progressFraction },
+                        modifier = Modifier.fillMaxWidth(),
+                        color = MaterialTheme.colorScheme.primary,
+                        trackColor = MaterialTheme.colorScheme.surfaceVariant
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            text = "${g.dailyStreakDays}d streak \u00B7 ${g.weeklyConsistencyWeeks}w consistency",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Text(
+                            text = "$completedChallenges/${g.challenges.size} daily challenges",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    }
+                }
+            }
         }
 
         // D. Most Used Today

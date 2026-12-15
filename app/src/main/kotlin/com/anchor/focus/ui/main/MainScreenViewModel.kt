@@ -19,6 +19,7 @@ import com.anchor.focus.data.local.ScheduleBlockLogEntity
 import com.anchor.focus.data.local.ScheduleBlockStatus
 import com.anchor.focus.data.preferences.ActiveFocusState
 import com.anchor.focus.data.preferences.AnchorSettings
+import com.anchor.focus.data.reclaim.GamificationEngine
 import com.anchor.focus.data.reclaim.ProductivityAnalytics
 import com.anchor.focus.data.reclaim.ReclaimCalculator
 import com.anchor.focus.data.usage.AppUsageSummary
@@ -98,6 +99,11 @@ data class DashboardUiState(
     val scheduledBlocks: List<FocusSessionEntity> = emptyList(),
     val activeScheduledBlock: FocusSessionEntity? = null,
     val scheduleBlockLogs: List<ScheduleBlockLogEntity> = emptyList(),
+    val gamification: GamificationEngine.GamificationSnapshot = GamificationEngine.computeSnapshot(
+        focusSessions = emptyList(),
+        interventions = emptyList(),
+        scheduleBlockLogs = emptyList()
+    ),
     val focusRemainingSeconds: Int = 0,
     val lastCompletedFocus: CompletedFocusSessionEntity? = null,
     val showRealityCheckOverride: Boolean = false,
@@ -289,6 +295,11 @@ class MainScreenViewModel(application: Application) : AndroidViewModel(applicati
             scheduledBlocks = focusModal.schedules,
             activeScheduledBlock = activeSchedule,
             scheduleBlockLogs = blockLogs,
+            gamification = GamificationEngine.computeSnapshot(
+                focusSessions = history.focusSessions,
+                interventions = history.monthInterventions,
+                scheduleBlockLogs = blockLogs
+            ),
             focusRemainingSeconds = focusModal.remainingSeconds,
             lastCompletedFocus = focusModal.lastCompleted,
             showRealityCheckOverride = focusModal.realityOverride,
