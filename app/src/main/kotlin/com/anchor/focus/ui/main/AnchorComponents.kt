@@ -160,7 +160,7 @@ internal fun ReclaimedTimeOrbCard(
             Box(
                 contentAlignment = Alignment.Center,
                 modifier = Modifier
-                    .size(176.dp)
+                    .size(196.dp)
                     .semantics {
                         contentDescription = if (hasReliableEstimate) {
                             "$reclaimedMinutes minutes estimated reclaimed today out of ${overview.dailyReclaimGoalMinutes} minute reclaim target"
@@ -169,11 +169,13 @@ internal fun ReclaimedTimeOrbCard(
                         }
                     }
             ) {
-                Canvas(modifier = Modifier.size(176.dp)) {
-                    val strokeWidth = 10.dp.toPx()
+                Canvas(modifier = Modifier.size(196.dp)) {
+                    val strokeWidth = 20.dp.toPx()
+                    val radius = (size.minDimension - strokeWidth) / 2f
+                    val center = androidx.compose.ui.geometry.Offset(size.width / 2f, size.height / 2f)
                     drawCircle(
                         color = orbFillColor,
-                        radius = (size.minDimension - strokeWidth * 2) / 2f
+                        radius = radius - strokeWidth * 0.5f
                     )
                     drawArc(
                         color = trackColor,
@@ -183,13 +185,46 @@ internal fun ReclaimedTimeOrbCard(
                         style = Stroke(width = strokeWidth, cap = StrokeCap.Round)
                     )
                     if (animatedProgress > 0f) {
+                        val sweep = (360f * animatedProgress).coerceIn(18f, 360f)
                         drawArc(
                             color = primaryColor,
                             startAngle = -90f,
-                            sweepAngle = 360f * animatedProgress,
+                            sweepAngle = sweep,
                             useCenter = false,
                             style = Stroke(width = strokeWidth, cap = StrokeCap.Round)
                         )
+                        // Directional arrow inside the rounded tip of the progress arc
+                        val tipAngleRad = Math.toRadians((-90f + sweep).toDouble())
+                        val tipX = center.x + radius * kotlin.math.cos(tipAngleRad).toFloat()
+                        val tipY = center.y + radius * kotlin.math.sin(tipAngleRad).toFloat()
+                        val tangentRad = tipAngleRad + Math.PI / 2.0
+                        val arrowLen = strokeWidth * 0.34f
+                        val arrowWing = strokeWidth * 0.24f
+                        val fwdX = kotlin.math.cos(tangentRad).toFloat()
+                        val fwdY = kotlin.math.sin(tangentRad).toFloat()
+                        val perpX = -fwdY
+                        val perpY = fwdX
+                        val tipPt = androidx.compose.ui.geometry.Offset(
+                            tipX + fwdX * arrowLen * 0.5f,
+                            tipY + fwdY * arrowLen * 0.5f
+                        )
+                        val tailPt = androidx.compose.ui.geometry.Offset(
+                            tipX - fwdX * arrowLen * 0.5f,
+                            tipY - fwdY * arrowLen * 0.5f
+                        )
+                        val wing1 = androidx.compose.ui.geometry.Offset(
+                            tipX - fwdX * arrowLen * 0.1f + perpX * arrowWing,
+                            tipY - fwdY * arrowLen * 0.1f + perpY * arrowWing
+                        )
+                        val wing2 = androidx.compose.ui.geometry.Offset(
+                            tipX - fwdX * arrowLen * 0.1f - perpX * arrowWing,
+                            tipY - fwdY * arrowLen * 0.1f - perpY * arrowWing
+                        )
+                        val arrowColor = androidx.compose.ui.graphics.Color(0xFF0E1410)
+                        val arrowStroke = 2.4.dp.toPx()
+                        drawLine(arrowColor, tailPt, tipPt, strokeWidth = arrowStroke, cap = StrokeCap.Round)
+                        drawLine(arrowColor, tipPt, wing1, strokeWidth = arrowStroke, cap = StrokeCap.Round)
+                        drawLine(arrowColor, tipPt, wing2, strokeWidth = arrowStroke, cap = StrokeCap.Round)
                     }
                 }
 

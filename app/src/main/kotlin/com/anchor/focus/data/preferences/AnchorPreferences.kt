@@ -71,7 +71,8 @@ data class AnchorSettings(
     val timeBoxUnlocks: Map<String, Long> = emptyMap(),
     val activeFocusState: ActiveFocusState? = null,
     val protectionAuditLog: List<ProtectionAuditEntry> = emptyList(),
-    val disabledScrollPackages: Set<String> = emptySet()
+    val disabledScrollPackages: Set<String> = emptySet(),
+    val blockedWebsites: Set<String> = emptySet()
 ) {
     fun isScrollPlatformEnabled(packages: Set<String>): Boolean {
         return packages.none { it in disabledScrollPackages }
@@ -118,6 +119,7 @@ class AnchorPreferences(private val context: Context) {
         val ACTIVE_FOCUS_JSON = stringPreferencesKey("active_focus_json")
         val PROTECTION_AUDIT_JSON = stringPreferencesKey("protection_audit_json")
         val DISABLED_SCROLL_PACKAGES_JSON = stringPreferencesKey("disabled_scroll_packages_json")
+        val BLOCKED_WEBSITES_JSON = stringPreferencesKey("blocked_websites_json")
     }
 
     val settingsFlow: Flow<AnchorSettings> = context.anchorDataStore.data.map { prefs ->
@@ -167,7 +169,8 @@ class AnchorPreferences(private val context: Context) {
             timeBoxUnlocks = parseUnlocksMap(prefs[Keys.TIME_BOX_UNLOCKS_JSON]),
             activeFocusState = parseFocusState(prefs[Keys.ACTIVE_FOCUS_JSON]),
             protectionAuditLog = ProtectionAuditLog.parseJson(prefs[Keys.PROTECTION_AUDIT_JSON]),
-            disabledScrollPackages = parseStringSet(prefs[Keys.DISABLED_SCROLL_PACKAGES_JSON])
+            disabledScrollPackages = parseStringSet(prefs[Keys.DISABLED_SCROLL_PACKAGES_JSON]),
+            blockedWebsites = parseStringSet(prefs[Keys.BLOCKED_WEBSITES_JSON])
         )
     }
 
@@ -193,6 +196,37 @@ class AnchorPreferences(private val context: Context) {
             }
             prefs[Keys.DISABLED_SCROLL_PACKAGES_JSON] = encodeStringSet(current)
         }
+    }
+
+    suspend fun addBlockedWebsite(rawDomain: String) {
+        val normalized = normalizeWebsiteDomain(rawDomain) ?: return
+        context.anchorDataStore.edit { prefs ->
+            val current = parseStringSet(prefs[Keys.BLOCKED_WEBSITES_JSON]).toMutableSet()
+            current.add(normalized)
+            prefs[Keys.BLOCKED_WEBSITES_JSON] = encodeStringSet(current)
+        }
+    }
+
+    suspend fun removeBlockedWebsite(domain: String) {
+        val normalized = normalizeWebsiteDomain(domain) ?: domain.trim().lowercase()
+        context.anchorDataStore.edit { prefs ->
+            val current = parseStringSet(prefs[Keys.BLOCKED_WEBSITES_JSON]).toMutableSet()
+            current.remove(normalized)
+            prefs[Keys.BLOCKED_WEBSITES_JSON] = encodeStringSet(current)
+        }
+    }
+
+    private fun normalizeWebsiteDomain(raw: String): String? {
+        val cleaned = raw.trim()
+            .lowercase()
+            .removePrefix("https://")
+            .removePrefix("http://")
+            .removePrefix("www.")
+            .substringBefore("/")
+            .substringBefore("?")
+            .substringBefore("#")
+            .trim()
+        return cleaned.takeIf { it.contains('.') && it.length >= 4 && !it.contains(' ') }
     }
 
     suspend fun setBePresentEnabled(enabled: Boolean) {

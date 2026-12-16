@@ -91,16 +91,16 @@ class MainScreenTest {
         composeTestRule.onNodeWithText("Home").assertIsDisplayed()
         composeTestRule.onNodeWithText("Focus").assertIsDisplayed()
         composeTestRule.onNodeWithText("Plan").assertIsDisplayed()
-        composeTestRule.onNodeWithText("Me").assertIsDisplayed()
+        composeTestRule.onNodeWithText("Blocks").assertIsDisplayed()
 
         composeTestRule.onNodeWithText("Plan").performClick()
         composeTestRule.runOnIdle {
             assertEquals(AnchorTab.PLAN, currentTab)
         }
 
-        composeTestRule.onNodeWithText("Me").performClick()
+        composeTestRule.onNodeWithText("Blocks").performClick()
         composeTestRule.runOnIdle {
-            assertEquals(AnchorTab.ME, currentTab)
+            assertEquals(AnchorTab.BLOCKS, currentTab)
         }
     }
 
@@ -190,10 +190,8 @@ class MainScreenTest {
 
         composeTestRule.onNodeWithText("ESTIMATE").assertIsDisplayed()
         composeTestRule.onNodeWithText("No saved estimate yet").assertIsDisplayed()
-        composeTestRule.onNode(hasScrollAction()).performScrollToKey("daily_time_balance")
-        composeTestRule.onNodeWithText("TODAY'S TIME BALANCE").assertIsDisplayed()
-        composeTestRule.onNodeWithText("Scroll Blocking").assertIsDisplayed()
-        composeTestRule.onNodeWithText("Accessibility off").assertIsDisplayed()
+        composeTestRule.onNodeWithText("Level 1").assertIsDisplayed()
+        composeTestRule.onNodeWithText("0 XP").assertIsDisplayed()
     }
 
     @Test
@@ -297,11 +295,6 @@ class MainScreenTest {
         }
 
         composeTestRule.onNodeWithText("12 min").assertIsDisplayed()
-        composeTestRule.onNode(hasScrollAction()).performScrollToKey("daily_time_balance")
-        composeTestRule.onNodeWithText("Scroll Blocking").performClick()
-        composeTestRule.runOnIdle {
-            assertEquals(true, scrollBlockingOpened)
-        }
     }
 
     @Test

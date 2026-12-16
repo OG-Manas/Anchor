@@ -185,6 +185,9 @@ class MainScreenViewModel(application: Application) : AndroidViewModel(applicati
 
     private var focusTickerJob: Job? = null
 
+    @Volatile
+    private var latestActiveFocusState: ActiveFocusState? = null
+
     private val todayKey: String get() = LocalDate.now().toString()
     private val monthStartKey: String get() = LocalDate.now().minusDays(29).toString()
 
@@ -352,6 +355,7 @@ class MainScreenViewModel(application: Application) : AndroidViewModel(applicati
         viewModelScope.launch {
             preferences.settingsFlow.collect { settings ->
                 val active = settings.activeFocusState
+                latestActiveFocusState = active
                 if (active == null) {
                     focusTickerJob?.cancel()
                     _focusRemainingSeconds.value = 0
@@ -373,7 +377,7 @@ class MainScreenViewModel(application: Application) : AndroidViewModel(applicati
         focusTickerJob?.cancel()
         focusTickerJob = viewModelScope.launch {
             while (isActive) {
-                val active = uiState.value.settings.activeFocusState ?: break
+                val active = latestActiveFocusState ?: uiState.value.settings.activeFocusState ?: break
                 val now = System.currentTimeMillis()
                 val elapsedNow = SystemClock.elapsedRealtime()
                 val displaySecs = FocusEngineHelper.displaySeconds(active, now, elapsedNow)
@@ -517,9 +521,11 @@ class MainScreenViewModel(application: Application) : AndroidViewModel(applicati
             scheduleName = scheduleName.trim()
         )
         _lastCompletedFocus.value = null
+        latestActiveFocusState = state
+        _focusRemainingSeconds.value = if (isStopwatch) 0 else mins * 60
+        startFocusCountdownLoop()
         viewModelScope.launch {
             preferences.saveActiveFocusState(state)
-            _focusRemainingSeconds.value = if (isStopwatch) 0 else mins * 60
         }
     }
 
@@ -559,6 +565,7 @@ class MainScreenViewModel(application: Application) : AndroidViewModel(applicati
                 )
             }
         }
+        latestActiveFocusState = updated
         viewModelScope.launch {
             preferences.saveActiveFocusState(updated)
         }
@@ -726,6 +733,14 @@ class MainScreenViewModel(application: Application) : AndroidViewModel(applicati
             return
         }
         viewModelScope.launch { preferences.setScrollPlatformEnabled(packages, enabled) }
+    }
+
+    fun addBlockedWebsite(domain: String) {
+        viewModelScope.launch { preferences.addBlockedWebsite(domain) }
+    }
+
+    fun removeBlockedWebsite(domain: String) {
+        viewModelScope.launch { preferences.removeBlockedWebsite(domain) }
     }
 
     fun setShortFormDailyLimit(minutes: Int) {

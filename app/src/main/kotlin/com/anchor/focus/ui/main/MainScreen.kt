@@ -16,9 +16,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Block
 import androidx.compose.material.icons.rounded.EventNote
 import androidx.compose.material.icons.rounded.Home
-import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.Timer
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -63,7 +63,7 @@ internal enum class AnchorTab(val label: String, val icon: ImageVector) {
     HOME("Home", Icons.Rounded.Home),
     FOCUS("Focus", Icons.Rounded.Timer),
     PLAN("Plan", Icons.Rounded.EventNote),
-    ME("Me", Icons.Rounded.Person)
+    BLOCKS("Blocks", Icons.Rounded.Block)
 }
 
 @Composable
@@ -158,6 +158,8 @@ fun MainScreen(
         onToggleNoScroll = viewModel::toggleNoScroll,
         onToggleBlockWholeTikTok = viewModel::toggleBlockWholeTikTok,
         onToggleScrollPlatform = viewModel::toggleScrollPlatform,
+        onAddBlockedWebsite = viewModel::addBlockedWebsite,
+        onRemoveBlockedWebsite = viewModel::removeBlockedWebsite,
         onToggleStrict = viewModel::toggleStrictMode,
         onOpenPinSetup = viewModel::requestPinSetupOrUpdate,
         onEditAppRule = { editingApp = it },
@@ -314,6 +316,8 @@ internal fun MainScreenContent(
     onToggleNoScroll: (Boolean) -> Unit,
     onToggleBlockWholeTikTok: (Boolean) -> Unit,
     onToggleScrollPlatform: (Set<String>, Boolean) -> Unit = { _, _ -> },
+    onAddBlockedWebsite: (String) -> Unit = {},
+    onRemoveBlockedWebsite: (String) -> Unit = {},
     onToggleStrict: (Boolean) -> Unit,
     onOpenPinSetup: () -> Unit,
     onEditAppRule: (AppUsageSummary) -> Unit,
@@ -429,7 +433,7 @@ internal fun MainScreenContent(
                             onStartScheduledFocus = onStartScheduledFocus,
                             onOpenFocusTab = { onSelectTab(AnchorTab.FOCUS) },
                             onOpenPlanTab = { onSelectTab(AnchorTab.PLAN) },
-                            onOpenMeTab = { onSelectTab(AnchorTab.ME) },
+                            onOpenMeTab = onOpenWeeklyRecap,
                             onOpenSettings = onOpenSettings,
                             onOpenScrollBlocking = onOpenScrollBlocking
                         )
@@ -455,10 +459,16 @@ internal fun MainScreenContent(
                             onMarkScheduleCompleted = onMarkScheduleCompleted
                         )
 
-                        AnchorTab.ME -> MeTab(
+                        AnchorTab.BLOCKS -> BlocksTab(
                             uiState = uiState,
-                            onOpenSettings = onOpenSettings,
-                            onOpenWeeklyRecap = onOpenWeeklyRecap
+                            onEditAppRule = onEditAppRule,
+                            onOpenAddApp = onOpenAddApp,
+                            onToggleNoScroll = onToggleNoScroll,
+                            onSelectBudget = onSelectBudget,
+                            onToggleScrollPlatform = onToggleScrollPlatform,
+                            onAddBlockedWebsite = onAddBlockedWebsite,
+                            onRemoveBlockedWebsite = onRemoveBlockedWebsite,
+                            onOpenSettings = onOpenSettings
                         )
                     }
                 }

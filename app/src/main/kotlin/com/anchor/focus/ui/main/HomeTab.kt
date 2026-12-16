@@ -9,14 +9,25 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.AccessTime
+import androidx.compose.material.icons.rounded.ChevronRight
+import androidx.compose.material.icons.rounded.PauseCircleOutline
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.PlayDisabled
 import androidx.compose.material.icons.rounded.QueryStats
+import androidx.compose.material.icons.rounded.Schedule
+import androidx.compose.material.icons.rounded.Timer
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -26,6 +37,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import com.anchor.focus.ui.theme.AnchorTheme
@@ -89,20 +102,41 @@ internal fun HomeTab(
         verticalArrangement = Arrangement.spacedBy(AnchorSpacing.lg)
     ) {
         item(key = "home_header", contentType = "header") {
+            val g = uiState.gamification
             AnchorTopBar(
                 title = greeting,
                 subtitle = todayLabel,
                 trailingContent = {
-                    ProtectionStatusPill(
-                        status = uiState.protectionStatus,
-                        onClick = {
-                            if (uiState.protectionStatus == ProtectionStatus.INACTIVE && uiState.permissions.allCoreGranted) {
-                                onToggleMaster(true)
-                            } else {
-                                onOpenSettings()
+                    Surface(
+                        modifier = Modifier.clickable(onClick = onOpenMeTab),
+                        shape = RoundedCornerShape(12.dp),
+                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f)
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(start = 10.dp, end = 5.dp, top = 5.dp, bottom = 5.dp),
+                            horizontalArrangement = Arrangement.spacedBy(AnchorSpacing.xs),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "Level ${g.level.level}",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Surface(
+                                shape = RoundedCornerShape(8.dp),
+                                color = Color(0xFFFEF3C7)
+                            ) {
+                                Text(
+                                    text = "${g.totalXp} XP",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = Color(0xFFB45309),
+                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
+                                )
                             }
                         }
-                    )
+                    }
                 }
             )
         }
@@ -129,120 +163,13 @@ internal fun HomeTab(
             }
         }
 
-        // 1. Time Saved & Daily Progress
+        // 2. Time Saved & Daily Progress
         item(key = "time_saved_orb", contentType = "reclaim_orb") {
             ReclaimedTimeOrbCard(
                 overview = uiState.reclaimOverview,
                 comparisonUnit = uiState.settings.comparisonUnit,
                 onShowMethodology = { showMethodologyDialog = true }
             )
-        }
-
-        // 2. Screen Time vs Distracting App Time vs Study Time (strictly separated)
-        item(key = "daily_time_balance", contentType = "stat_card") {
-            val screenMinutes = (uiState.reclaimOverview.actualScreenTimeMillis / 60_000L).toInt()
-            val distractingMinutes = (uiState.distractingAppTimeMillis / 60_000L).toInt()
-            val studyMinutes = uiState.todayProductivity.completedMinutes
-
-            AnchorCard {
-                Column(
-                    modifier = Modifier.padding(AnchorSpacing.lg),
-                    verticalArrangement = Arrangement.spacedBy(AnchorSpacing.md)
-                ) {
-                    Text(
-                        text = "TODAY'S TIME BALANCE",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = if (uiState.permissions.usageAccessGranted) formatMinutesCompact(screenMinutes) else "\u2014",
-                                style = MaterialTheme.typography.titleLarge,
-                                color = MaterialTheme.colorScheme.onSurface
-                            )
-                            Text(
-                                text = "Screen time",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = if (uiState.permissions.usageAccessGranted) formatMinutesCompact(distractingMinutes) else "\u2014",
-                                style = MaterialTheme.typography.titleLarge,
-                                color = MaterialTheme.colorScheme.onSurface
-                            )
-                            Text(
-                                text = "Distracting apps",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = formatMinutesCompact(studyMinutes),
-                                style = MaterialTheme.typography.titleLarge,
-                                color = MaterialTheme.colorScheme.primary
-                            )
-                            Text(
-                                text = "Study time",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                    }
-                    val goalMins = uiState.settings.dailyScreenTimeGoalMinutes
-                    if (uiState.permissions.usageAccessGranted && goalMins > 0) {
-                        LinearProgressIndicator(
-                            progress = { uiState.reclaimOverview.screenTimeGoalProgress },
-                            modifier = Modifier.fillMaxWidth(),
-                            color = if (uiState.reclaimOverview.isOverScreenTimeGoal) {
-                                MaterialTheme.colorScheme.error
-                            } else {
-                                MaterialTheme.colorScheme.primary
-                            },
-                            trackColor = MaterialTheme.colorScheme.surfaceVariant
-                        )
-                        Text(
-                            text = "Screen-time goal: ${formatMinutesCompact(screenMinutes)} of ${formatMinutesCompact(goalMins)}",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f))
-                    val scrollStatus = when {
-                        !uiState.permissions.accessibilityEnabled -> "Accessibility off"
-                        !uiState.settings.noScrollEnabled -> "Off"
-                        else -> "Active \u2022 ${uiState.settings.shortFormUsedSecondsToday / 60}m / ${uiState.settings.shortFormDailyLimitMinutes}m"
-                    }
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable(onClick = onOpenScrollBlocking),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            text = "Scroll Blocking",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        Text(
-                            text = scrollStatus,
-                            style = MaterialTheme.typography.labelMedium,
-                            color = if (uiState.settings.noScrollEnabled && uiState.permissions.accessibilityEnabled) {
-                                MaterialTheme.colorScheme.primary
-                            } else {
-                                MaterialTheme.colorScheme.onSurfaceVariant
-                            }
-                        )
-                    }
-                }
-            }
         }
 
         // 3. Planned vs Completed & Upcoming Activity (launches Focus directly)
@@ -333,56 +260,6 @@ internal fun HomeTab(
             }
         }
 
-        // 4. Streak & Reward Summary + 7-Day Sparkline
-        item(key = "streak_reward_summary", contentType = "momentum_card") {
-            val g = uiState.gamification
-            val completedChallenges = g.challenges.count { it.completed }
-            AnchorCard(modifier = Modifier.clickable(onClick = onOpenMeTab)) {
-                Column(
-                    modifier = Modifier.padding(AnchorSpacing.lg),
-                    verticalArrangement = Arrangement.spacedBy(AnchorSpacing.sm)
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            text = "LVL ${g.level.level} \u2022 ${g.level.title.uppercase()}",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.primary
-                        )
-                        Text(
-                            text = "${g.totalXp} XP \u2022 ${g.totalCoins} Coins",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                    LinearProgressIndicator(
-                        progress = { g.level.progressFraction },
-                        modifier = Modifier.fillMaxWidth(),
-                        color = MaterialTheme.colorScheme.primary,
-                        trackColor = MaterialTheme.colorScheme.surfaceVariant
-                    )
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Text(
-                            text = "${g.dailyStreakDays}d streak \u00B7 ${g.weeklyConsistencyWeeks}w consistency",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        Text(
-                            text = "$completedChallenges/${g.challenges.size} challenges",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.primary
-                        )
-                    }
-                }
-            }
-        }
-
         // 4b. 7-Day Trend Sparkline
         if (uiState.weeklyStats.any { it.hasTrackedUsage }) {
             item(key = "weekly_sparkline", contentType = "sparkline") {
@@ -413,9 +290,19 @@ internal fun HomeTab(
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .padding(horizontal = AnchorSpacing.lg, vertical = 12.dp),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    horizontalArrangement = Arrangement.spacedBy(AnchorSpacing.md),
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
+                                    Icon(
+                                        imageVector = when (row.kind) {
+                                            TimelineKind.FOCUS -> Icons.Rounded.Timer
+                                            TimelineKind.NO_SCROLL -> Icons.Rounded.PlayDisabled
+                                            TimelineKind.BE_PRESENT -> Icons.Rounded.PauseCircleOutline
+                                        },
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(20.dp)
+                                    )
                                     Column(modifier = Modifier.weight(1f)) {
                                         Text(
                                             text = row.title,
@@ -522,11 +409,18 @@ internal fun HomeTab(
     }
 }
 
+private enum class TimelineKind {
+    FOCUS,
+    NO_SCROLL,
+    BE_PRESENT
+}
+
 private data class TimelineRow(
     val timestampMillis: Long,
     val title: String,
     val subtitle: String,
-    val timeLabel: String
+    val timeLabel: String,
+    val kind: TimelineKind
 )
 
 private fun buildUnifiedTimeline(uiState: DashboardUiState): List<TimelineRow> {
@@ -539,27 +433,36 @@ private fun buildUnifiedTimeline(uiState: DashboardUiState): List<TimelineRow> {
         TimelineRow(
             timestampMillis = session.endMillis,
             title = if (label.isNotBlank()) label else modeTitle,
-            subtitle = "Completed activity \u2022 ${mins}m study time",
-            timeLabel = Instant.ofEpochMilli(session.endMillis).atZone(zone).format(formatter)
+            subtitle = "${mins}m focus",
+            timeLabel = Instant.ofEpochMilli(session.endMillis).atZone(zone).format(formatter),
+            kind = TimelineKind.FOCUS
         )
     }
     val interventionRows = uiState.todayInterventions.map { item ->
-        val actionLabel = if (item.interventionType == InterventionTypes.NO_SCROLL) {
-            "Short-video limit"
+        val isNoScroll = item.interventionType == InterventionTypes.NO_SCROLL
+        val rowTitle = if (isNoScroll) {
+            val feedName = when {
+                item.packageName.contains("youtube", ignoreCase = true) -> "Shorts"
+                item.packageName.contains("instagram", ignoreCase = true) ||
+                    item.packageName.contains("facebook", ignoreCase = true) -> "Reels"
+                else -> item.appName
+            }
+            "Distracting Time \u2022 $feedName"
         } else {
-            "Take a pause"
+            "${item.appName} \u2022 Pause"
         }
         val outcome = if (item.userLeft) {
             val savedMins = (item.estimatedSavedSeconds ?: 0) / 60
-            if (savedMins > 0) "Left (+${savedMins}m saved)" else "Left"
+            if (savedMins > 0) "Left (+${savedMins}m)" else "Left"
         } else {
             "Continued"
         }
         TimelineRow(
             timestampMillis = item.timestampMillis,
-            title = "${item.appName} \u2022 $actionLabel",
+            title = rowTitle,
             subtitle = outcome,
-            timeLabel = Instant.ofEpochMilli(item.timestampMillis).atZone(zone).format(formatter)
+            timeLabel = Instant.ofEpochMilli(item.timestampMillis).atZone(zone).format(formatter),
+            kind = if (isNoScroll) TimelineKind.NO_SCROLL else TimelineKind.BE_PRESENT
         )
     }
     return (focusRows + interventionRows).sortedByDescending { it.timestampMillis }

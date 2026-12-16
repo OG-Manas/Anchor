@@ -932,13 +932,13 @@ internal fun SettingsScreen(
     }
 }
 
-private data class SupportedScrollPlatform(
+internal data class SupportedScrollPlatform(
     val title: String,
     val subtitle: String,
     val packages: Set<String>
 )
 
-private val SUPPORTED_SCROLL_PLATFORMS = listOf(
+internal val SUPPORTED_SCROLL_PLATFORMS = listOf(
     SupportedScrollPlatform(
         title = "Instagram Reels",
         subtitle = "Detects Reels feed via accessibility nodes",

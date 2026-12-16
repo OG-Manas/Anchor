@@ -7,6 +7,7 @@ import android.os.Looper
 import android.os.PowerManager
 import android.os.SystemClock
 import android.view.accessibility.AccessibilityEvent
+import android.view.accessibility.AccessibilityNodeInfo
 import com.anchor.focus.AnchorApplication
 import com.anchor.focus.core.security.SafetyGuard
 import com.anchor.focus.data.local.AppRuleEntity
@@ -67,6 +68,12 @@ class AnchorAccessibilityService : AccessibilityService() {
 
     @Volatile
     private var lastNoScrollOverlayMillis: Long = 0L
+
+    @Volatile
+    private var lastWebsiteInspectMillis: Long = 0L
+
+    @Volatile
+    private var lastWebsiteBlockMillis: Long = 0L
 
     @Volatile
     private var currentlyInShortForm: Boolean = false
@@ -153,8 +160,13 @@ class AnchorAccessibilityService : AccessibilityService() {
 
         val isShortFormWatchlist = ruleEngine.isShortFormWatchlistPackage(pkg)
         val isSettings = ruleEngine.isSettingsPackage(pkg)
+        val isBrowserWithWebsiteBlocks = settings.blockedWebsites.isNotEmpty() && pkg in BROWSER_PACKAGES
 
-        if (isContentChange && !isShortFormWatchlist && !(settings.strictModeEnabled && isSettings)) {
+        if (isContentChange &&
+            !isShortFormWatchlist &&
+            !(settings.strictModeEnabled && isSettings) &&
+            !isBrowserWithWebsiteBlocks
+        ) {
             return
         }
 
@@ -180,6 +192,32 @@ class AnchorAccessibilityService : AccessibilityService() {
             if (ruleEngine.isProtectedSettingsScreen(root)) {
                 performCooldownBack("Protected Settings")
                 return
+            }
+        }
+
+        // Website Blocking inside browsers
+        if (isBrowserWithWebsiteBlocks) {
+            if (!isContentChange || (now - lastWebsiteInspectMillis) >= 450L) {
+                lastWebsiteInspectMillis = now
+                val matchedDomain = findBlockedWebsiteInBrowser(rootInActiveWindow, settings.blockedWebsites)
+                if (matchedDomain != null && (now - lastWebsiteBlockMillis) >= 1500L) {
+                    lastWebsiteBlockMillis = now
+                    mainHandler.post {
+                        if (overlayManager.isShowing()) return@post
+                        overlayManager.showTimeBoxedPrompt(
+                            badgeText = "ANCHOR \u2022 WEBSITE BLOCK",
+                            headline = "$matchedDomain is blocked",
+                            subtitle = "This site is on your Anchor block list.",
+                            allowTimeBoxedUnlocks = false,
+                            isDarkTheme = isDarkOverlay(settings),
+                            onUnlockMinutes = {},
+                            onGoBack = {
+                                performGlobalAction(GLOBAL_ACTION_BACK)
+                            }
+                        )
+                    }
+                    return
+                }
             }
         }
 
@@ -214,6 +252,46 @@ class AnchorAccessibilityService : AccessibilityService() {
                 MonitorStateHolder.onWatchlistInspectionMissed()
             }
         }
+    }
+
+    private fun findBlockedWebsiteInBrowser(
+        rootNode: AccessibilityNodeInfo?,
+        blockedWebsites: Set<String>
+    ): String? {
+        if (rootNode == null || blockedWebsites.isEmpty()) return null
+        val queue = ArrayDeque<AccessibilityNodeInfo>()
+        queue.add(rootNode)
+        var inspected = 0
+        while (queue.isNotEmpty() && inspected < 45) {
+            val node = queue.removeFirst()
+            inspected++
+            val viewId = node.viewIdResourceName?.lowercase() ?: ""
+            val isUrlNode = viewId.contains("url_bar") ||
+                viewId.contains("location_bar") ||
+                viewId.contains("search_box_text") ||
+                viewId.contains("url_field") ||
+                viewId.contains("mozac_browser_toolbar_url_view")
+            if (isUrlNode && !node.isFocused) {
+                val urlText = node.text?.toString()?.lowercase()?.trim().orEmpty()
+                if (urlText.isNotBlank()) {
+                    val host = urlText
+                        .removePrefix("https://")
+                        .removePrefix("http://")
+                        .removePrefix("www.")
+                        .substringBefore("/")
+                        .substringBefore("?")
+                        .substringBefore("#")
+                    val matched = blockedWebsites.firstOrNull { domain ->
+                        host == domain || host.endsWith(".$domain")
+                    }
+                    if (matched != null) return matched
+                }
+            }
+            for (i in 0 until node.childCount) {
+                node.getChild(i)?.let { queue.addLast(it) }
+            }
+        }
+        return null
     }
 
     private fun handleFocusRestriction(pkg: String, settings: AnchorSettings, nowMillis: Long): Boolean {
@@ -562,5 +640,20 @@ class AnchorAccessibilityService : AccessibilityService() {
         MonitorStateHolder.setAccessibilityConnected(false)
         serviceScope.cancel()
         super.onDestroy()
+    }
+
+    companion object {
+        private val BROWSER_PACKAGES = setOf(
+            "com.android.chrome",
+            "com.chrome.beta",
+            "com.chrome.dev",
+            "com.brave.browser",
+            "com.microsoft.emmx",
+            "org.mozilla.firefox",
+            "com.sec.android.app.sbrowser",
+            "com.opera.browser",
+            "com.opera.mini.native",
+            "com.duckduckgo.mobile.android"
+        )
     }
 }
