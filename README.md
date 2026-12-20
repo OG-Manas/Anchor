@@ -1,6 +1,6 @@
 # Anchor
 
-**Anchor** (`v2.0.0`) is a 100% offline Android digital wellbeing companion built with Kotlin and Jetpack Compose (Material 3).
+**Anchor** (`v2.1.0`) is a 100% offline Android digital wellbeing companion built with Kotlin and Jetpack Compose (Material 3).
 
 > *"Your time belongs to you. Anchor simply helps you notice where it goes."*
 
