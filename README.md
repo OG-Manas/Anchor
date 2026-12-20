@@ -9,10 +9,11 @@
 
 ## Four Destinations, One Experience
 
-- **Today (Reclaim)**: Greeting & date, 3-state Protection Status, Reclaimed Time Orb (conservative estimate with methodology), Screen-Time Summary (vs. 7-day average, app opens, night usage), Top 5 Most-Used Apps, Anchor Activity timeline, and daily suggestion.
-- **Control (BePresent & NoScroll)**: Progressive doorway prompts based on today's opens and usage, 3-stage NoScroll short-form boundaries (Awareness → Boundary → Gentle Stop) with custom budgets, temporary pause (`15m / 30m / 60m`), Strict Mode PIN lock with throttling, and per-app rules (`Off`, `Time-Boxed Prompt`, `Daily Limit`, `Always Blocked`).
-- **Focus**: Focus timer (`15m / 25m / 45m / 60m / Custom`) with `Deep Focus`, `Study`, `Rest`, and `Custom` modes, active app pausing, completion reflection, and Focus session history.
-- **You**: Interactive Weekly Chart, Weekly Recap Story, 30-day Monthly Heatmap, Reality Check onboarding/replay, Permission Health (with Android 13+ Restricted Settings guide), Warm Ivory / Deep Charcoal / System theme modes, and local JSON Data Export / Clear / Reset.
+- **Home**: Greeting & Level/XP badge, Time Saved Orb (conservative estimate with methodology), Planned Activities with one-tap **Start Focus**, 7-day trend sparkline, Today's unified timeline, and Top 5 Most Used Apps with rule badges.
+- **Focus**: Centered 2h daily focus goal ring with a floating **Start focus timer** pill (Countdown, Pomodoro, or Stopwatch), `Deep Focus`, `Study`, `Rest`, and `Custom` modes, topic/subject selection, active session timer with interruption tracking, and post-session reflection.
+- **Plan**: Weekly Monday–Sunday calendar strip, visual day time axis bar, recurring time blocks (`Study`, `Deep Focus`, `Break`, `Bedtime`) with inline `Start Focus / Skip / Edit / Delete` actions, and one-tap Suggested Schedules.
+- **Blocks**: App limits with `+ Add App`, **Block Shorts** with daily budgets (`0m / 5m / 10m / 15m / 30m`) per platform, **Block Websites** domain manager, and quick access to **Settings** (master protection & pause, Strict Mode PIN with throttling, permissions, Warm Ivory / Deep Charcoal / System themes, diagnostics, and local JSON data export/clear/reset).
+- **Onboarding & Recap**: 6-step guided **Reality Check** setup and a Weekly Recap dialog.
 
 ## Privacy
 
