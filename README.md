@@ -24,3 +24,8 @@
 ```bash
 ./gradlew testDebugUnitTest assembleDebug
 ```
+
+## Team
+
+- **[@OG-Manas](https://github.com/OG-Manas)** — Owner
+- **[@mayank-devx](https://github.com/mayank-devx)** — Co-owner & Maintainer
